@@ -54,6 +54,13 @@ func NuevoClienteRutas(baseURL string, plazo time.Duration, secreto, token strin
 	return &ClienteRutas{base: base}, nil
 }
 
+// UsarProveedorToken hace que el cliente obtenga y renueve el token en el
+// gateway con Client Credentials en lugar del token estático. Un proveedor
+// nulo no cambia nada.
+func (c *ClienteRutas) UsarProveedorToken(proveedor *ProveedorToken) {
+	c.base.usarProveedorToken(proveedor)
+}
+
 // paginaCruda conserva la presencia de los campos: un JSON null o un objeto
 // sin "items" no se puede confundir con una página vacía legítima.
 type paginaCruda struct {
