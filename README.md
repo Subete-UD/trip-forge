@@ -166,7 +166,17 @@ go build ./...
 docker compose config --quiet
 ```
 
-GitHub Actions levanta MongoDB 8, comprueba el formato de `cmd`, `internal` y `test`, valida los dos contratos con `swagger-cli`, ejecuta `go vet`, las pruebas con detector de carreras, la compilación y valida Compose. Las pruebas de integración usan bases temporales y verifican la competencia por el último cupo, la edición concurrente, el cierre con cupos comprometidos, la búsqueda con reputación simulada y el panel. En Windows, `-race` requiere CGO y un compilador C; el pipeline lo ejecuta en Linux.
+GitHub Actions corre solo por pull request hacia `main`, nunca por `push`. Al abrir o actualizar el PR levanta MongoDB 8, comprueba el formato de `cmd`, `internal` y `test`, valida los dos contratos con `swagger-cli`, ejecuta `go vet`, las pruebas con detector de carreras, la compilación, valida Compose y construye las dos imágenes sin publicarlas. Al fusionar el PR publica `ghcr.io/subete-ud/trip-forge/rutas-crud` y `.../rutas-mid` con la etiqueta del commit fusionado y `main`. El despliegue y la prueba de humo de `/health` quedan pendientes de la plataforma que elija el clúster. Las pruebas de integración usan bases temporales y verifican la competencia por el último cupo, la edición concurrente, el cierre con cupos comprometidos, la búsqueda con reputación simulada y el panel. En Windows, `-race` requiere CGO y un compilador C; el pipeline lo ejecuta en Linux.
+
+## Imágenes Docker
+
+Un solo `Dockerfile` construye cualquiera de las dos APIs; `SERVICE` elige el binario. La imagen final es `distroless/static` con usuario sin privilegios y escucha en el puerto 8080 (`HTTP_ADDR=:8080`).
+
+```bash
+docker build --build-arg SERVICE=rutas-crud -t trip-forge/rutas-crud .
+docker build --build-arg SERVICE=rutas-mid -t trip-forge/rutas-mid .
+docker run --rm -p 8081:8080 --add-host=host.docker.internal:host-gateway -e MONGODB_URI=mongodb://host.docker.internal:27017 trip-forge/rutas-crud
+```
 
 ## Generación vial
 
