@@ -1,4 +1,9 @@
 name: trip-forge
+
+# Levanta MongoDB y los tres procesos Go del grupo A con `docker compose up -d`.
+# El código se monta desde el host: cualquier cambio se refleja al reiniciar
+# el servicio (`docker compose restart rutas-crud`). Las credenciales y URLs
+# externas se interpolan desde .env o del entorno; nunca se escriben aquí.
 services:
   mongo:
     image: mongo:8.0
@@ -11,5 +16,109 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
+  rutas-crud:
+    image: golang:1.27
+    working_dir: /src
+    command: go run ./cmd/rutas-crud
+    volumes:
+      - .:/src
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+    environment:
+      HTTP_ADDR: 0.0.0.0:8081
+      MONGODB_URI: mongodb://mongo:27017
+      MONGODB_DB: ${MONGODB_DB:-trip_forge}
+      # El CRUD llama al MID para la generación vial automática.
+      MID_URL: http://rutas-mid:8082
+      MID_TIMEOUT_MS: ${MID_TIMEOUT_MS:-5000}
+      GATEWAY_SECRET: ${GATEWAY_SECRET:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:8090,http://localhost:8090}
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  rutas-mid:
+    image: golang:1.27
+    working_dir: /src
+    command: go run ./cmd/rutas-mid
+    volumes:
+      - .:/src
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+    environment:
+      HTTP_ADDR: 0.0.0.0:8082
+      RUTAS_CRUD_URL: http://rutas-crud:8081
+      # Pasajeros y reputación (grupo B) no vive en este compose: apunta al
+      # host o al gateway del clúster según dónde lo tengas levantado.
+      REPUTACION_URL: ${REPUTACION_URL:-http://host.docker.internal:8083}
+      RUTAS_TIMEOUT_MS: ${RUTAS_TIMEOUT_MS:-3000}
+      REPUTACION_TIMEOUT_MS: ${REPUTACION_TIMEOUT_MS:-2000}
+      REPUTACION_CONCURRENCIA: ${REPUTACION_CONCURRENCIA:-4}
+      RADIO_M: ${RADIO_M:-800}
+      GATEWAY_SECRET: ${GATEWAY_SECRET:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:8090,http://localhost:8090}
+      # Proveedor vial openrouteservice: sin ORS_API_KEY la búsqueda y el panel
+      # funcionan; solo la generación automática de trazados responde 503.
+      ORS_URL: ${ORS_URL:-https://api.openrouteservice.org}
+      ORS_API_KEY: ${ORS_API_KEY:-}
+      ORS_PROFILE: ${ORS_PROFILE:-driving-car}
+      ORS_TIMEOUT_MS: ${ORS_TIMEOUT_MS:-4000}
+      ORS_CACHE_TTL_S: ${ORS_CACHE_TTL_S:-3600}
+      # Tokens de servicio estáticos (desarrollo). Con credenciales
+      # Client Credentials se usan GATEWAY_URL y *_CLIENT_ID/SECRET.
+      RUTAS_TOKEN: ${RUTAS_TOKEN:-}
+      REPUTACION_TOKEN: ${REPUTACION_TOKEN:-}
+      GATEWAY_URL: ${GATEWAY_URL:-}
+      RUTAS_CLIENT_ID: ${RUTAS_CLIENT_ID:-}
+      RUTAS_CLIENT_SECRET: ${RUTAS_CLIENT_SECRET:-}
+      REPUTACION_CLIENT_ID: ${REPUTACION_CLIENT_ID:-}
+      REPUTACION_CLIENT_SECRET: ${REPUTACION_CLIENT_SECRET:-}
+      TOKEN_TIMEOUT_MS: ${TOKEN_TIMEOUT_MS:-3000}
+    ports:
+      - "127.0.0.1:8082:8082"
+    extra_hosts:
+      # Permite que REPUTACION_URL apunte a un servicio del host (grupo B local).
+      - "host.docker.internal:host-gateway"
+
+  docs:
+    image: golang:1.27
+    working_dir: /src
+    command: go run ./cmd/docs
+    volumes:
+      - .:/src
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+    environment:
+      HTTP_ADDR: 0.0.0.0:8090
+    ports:
+      - "127.0.0.1:8090:8090"
+
+  # Carga las 15 rutas semilla. Es un comando, no un proceso:
+  #   docker compose --profile herramientas run --rm seed
+  seed:
+    image: golang:1.27
+    working_dir: /src
+    command: go run ./cmd/seed
+    profiles: ["herramientas"]
+    volumes:
+      - .:/src
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+    environment:
+      MONGODB_URI: mongodb://mongo:27017
+      MONGODB_DB: ${MONGODB_DB:-trip_forge}
+      # URL que la semilla imprime para la consulta de demostración: desde el
+      # navegador del host es localhost, no el nombre del servicio.
+      MID_URL: ${MID_URL:-http://localhost:8082}
+      SEED_FORCE: ${SEED_FORCE:-}
+    depends_on:
+      mongo:
+        condition: service_healthy
+
 volumes:
   mongo-data: {}
+  go-mod-cache: {}
+  go-build-cache: {}
