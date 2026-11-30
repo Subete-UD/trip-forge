@@ -1,554 +1,342 @@
-# Guía de Jhojan: `trip-forge-crud`
+# Guía de Jhojan Aragón: trip-forge-crud
 
-Para Jhojan Aragón (GitHub `Jhojan98`) y para el agente de código que corres en tu terminal (Claude Code
-u otro). Si eres el agente: lee esta guía entera antes de tocar nada y respeta las secciones 2 y 3.
+> Guía temporal. **No borren el repo viejo `trip-forge` hasta que salgan las notas finales**: ahí vive
+> todo el historial anterior (Jhojan y Yader) y el profesor puede revisarlo.
 
-Las rutas de archivo con "viejo -> nuevo" parten del repo actual `Subete-UD/trip-forge`. Si una ruta dice
-"nuevo", no existe todavía: la creas tú en esa tarea.
+## Estado actual
+
+- Los tres repos nuevos (`trip-forge-crud`, `trip-forge-mid`, `trip-forge-infra`) arrancaron con **un solo
+  commit y solo el `README.md`**. El código no está en ellos: se **porta** desde el repo viejo.
+- El repo de referencia es `Subete-UD/trip-forge` en el commit **`2cbae04`** (congelado). Los números de
+  línea que verás en las tareas son de ese commit. No lo edites ni lo borres.
+- Portar significa leer el código de referencia, entender qué hace y reescribirlo en la estructura
+  hexagonal del repo nuevo, con tus propios commits. No es copiar y pegar carpetas.
 
 ## Primer paso
 
-El repo `Subete-UD/trip-forge-crud` ya existe y está subido: Kevin ya dividió el historial (script `docs/guias/scripts/dividir-repos.sh` del repo viejo) y subió el resultado desde `origin/main` de `trip-forge`, así que `docs/guias` no está en tu repo. Tú no corres nada de esa división ni tocas el repo viejo. En `main` ya están, como primeros commits de Kevin, el `README.md` breve, `docs/arquitectura.svg`, `.github/workflows/validar-tarea.yml` y `PULL_REQUEST_TEMPLATE.md`. `main` está protegida (PR + 1 aprobación, admins incluidos).
-
 ```bash
 git clone git@github.com:Subete-UD/trip-forge-crud.git
-cd trip-forge-crud
-git config user.email          # debe ser el tuyo; si no, corrígelo antes de commitear
-git shortlog -sn               # debes verte con tus commits originales
-go build ./... && go test ./...
-gh issue list -R Subete-UD/trip-forge-crud --assignee @me --label tarea   # tus tareas; nunca las busques por números viejos
+git clone https://github.com/Subete-UD/trip-forge.git trip-forge-referencia
+git -C trip-forge-referencia checkout 2cbae04
+git -C trip-forge-crud config user.email "(el de tu cuenta de GitHub)"
+gh issue list -R Subete-UD/trip-forge-crud --assignee @me --label tarea
 ```
 
-Las issues del repo viejo se transfirieron a los repos nuevos y sus números cambiaron. El repo ya trae tus commits originales (publicar, cupos atómicos, editar y cerrar). Tu primera acción es la tarea J-01.
-
-El repo nace con restos del MID (`internal/httpapi/mid.go`, `internal/mid`, `internal/matching` y compañía) y con el `.github/workflows/go.yml` heredado, que valida los dos YAML y corre `docker compose config`: tras la división eso falla porque ya no existen `api/rutas-mid.openapi.yaml` ni `compose.yaml`. Por eso el CI está rojo en todo PR hasta que el primer commit de J-01 lo recorta. J-01 limpia todo esto.
+Los dos clones quedan hermanos: desde `trip-forge-crud` el código de referencia está en `../trip-forge-referencia`.
 
 ## 1. Rol y repo a cargo
 
-Eres dueño de `Subete-UD/trip-forge-crud`: la API CRUD de rutas y la única pieza que habla con MongoDB.
-Cubres tres historias del enunciado (`X1.cluster-subete.md`, hoy en `trip-forge-infra`, carpeta `docs/`, sección 4.1): R-HU1 publicar, R-HU2 descontar
-cupos de forma atómica y R-HU3 editar o cerrar.
+Eres dueño de `trip-forge-crud`: el CRUD de rutas, **único dueño de MongoDB**. Historias: R-HU1 publicar, R-HU2 descontar cupo de forma atómica y R-HU3 editar o cerrar. Tu código de referencia es la parte CRUD del repo viejo (`internal/rutas`, `internal/mongorutas`, handlers de `internal/httpapi`, `cmd/seed`).
 
-- Yader es dueño de `trip-forge-mid` (búsqueda y panel); Kevin de `trip-forge-infra` (compose, e2e, README del grupo).
-- El MID te llama por HTTP (`GET /rutas`); tú llamas al MID una sola vez: `POST /interno/trazados`.
-- No existe módulo Go compartido. `identidad`, CORS y el JSON de error se duplican entre repos a propósito.
-- Tus PRs los revisa Yader (Kevin además revisa al menos uno por excepción, K-09). Tú revisas los de Kevin.
-
-Mapa de paquetes (la regla es `domain <- app <- adapters`; solo `cmd/rutas-crud/main.go` conoce a todos):
-
-```
-cmd/rutas-crud/main.go          composición: lee config, crea adaptadores, arranca HTTP
-cmd/seed/                       carga las 15 rutas de demostración (se queda en este repo)
-internal/domain/                nuevo. Ruta, Trazado, Punto, Estado, validaciones R-HU1, cierre R-HU3, errores
-internal/app/                   nuevo. Casos de uso + puertos.go (AlmacenRutas, GeneradorTrazado)
-internal/adapters/http/         chi, DTO, error {codigo,mensaje,detalle}, X-Cluster-Secret, CORS, /health
-internal/adapters/mongo/        persistencia, índice 2dsphere, AjustarCupos atómico
-internal/adapters/mid/          nuevo. Cliente de POST /interno/trazados
-internal/config/                nuevo. Struct Config leída de variables de entorno
-internal/arquitectura_test.go   nuevo. Falla si se rompe la regla de dependencias
-api/rutas-crud.openapi.yaml     contrato
+```text
+cmd/rutas-crud/main.go        composición: lee config, crea adaptadores, arranca
+cmd/seed/                     15 rutas de demostración
+internal/config/              variables de entorno
+internal/domain/              Ruta, Trazado, reglas de R-HU1 y R-HU3 (puro)
+internal/app/                 casos de uso y puertos (AlmacenRutas, GeneradorTrazado)
+internal/adapters/http/       chi, errores, X-Cluster-Secret, CORS, /health
+internal/adapters/mongo/      MongoDB: índices y ajuste atómico de cupos
+internal/adapters/mid/        cliente de POST /interno/trazados
+api/rutas-crud.openapi.yaml
 ```
 
-Los nombres de paquete se conservan (`httpapi`, `mongorutas`) aunque el directorio cambie: así no chocan con
-`net/http` ni con el driver `mongo`.
+## 2. Cómo se porta una tarea
 
-## 2. Reglas de oro
-
-- Dependencias: `domain <- app <- adapters`. `domain` no importa nada de `adapters`, `net/http`, `chi`,
-  `mongo-driver` ni `os.Getenv`. `app` no importa `adapters`.
-- Los puertos (interfaces) los declara `internal/app` en `puertos.go`, no el adaptador que los implementa.
-- Código corto y plano: funciones pequeñas, sin generics, sin capas ni "managers" extra, sin interfaces que
-  tengan una sola implementación y ningún consumidor.
-- Identificadores en español como el dominio actual (`Ruta`, `CuposDisponibles`, `AjustarCupos`).
-- Sin comentarios que repitan el código. Comenta solo el porqué (una carrera, un límite del enunciado).
-- No toques un contrato (`api/rutas-crud.openapi.yaml`) sin tocar sus pruebas, ni al revés: contrato,
-  handler y prueba van en el mismo cambio.
-- `go fmt ./...`, `go vet ./...` y `go test -race ./...` en verde antes de cada commit.
-- `internal/arquitectura_test.go` (nace en J-09) debe quedar siempre en verde.
-- Secretos y tokens solo por entorno; nunca en logs, contratos ni commits.
-- Las coordenadas son GeoJSON `[longitud, latitud]` y las fechas de salida van en UTC.
+1. **Lee** las fuentes que indica la tarea (archivo y líneas) y sus pruebas, en el repo de referencia.
+2. **Explica con tus palabras**, en la descripción del PR, qué hace ese código y por qué. Si no puedes
+   explicarlo, no lo has entendido todavía y lo vas a tener que defender.
+3. **Porta primero las pruebas** y luego el código que las hace pasar.
+4. **Reescribe** en la estructura destino. Copiar una función corta está bien; copiar un archivo entero sin
+   entenderlo, no. Simplifica donde puedas.
+5. Un commit por paso verificable (ver la regla de commits) y un PR por tarea.
+6. Si el código de referencia tiene un defecto, no lo copies: arréglalo y anótalo en el PR.
 
 ## 3. Regla de commits
 
 Esta regla la pidió Kevin y se revisa en cada PR.
 
-- Un commit por paso verificable: cambias algo, corres los tests del paquete tocado, commiteas. Si no
-  puedes decir qué prueba confirma el commit, el paso es demasiado grande o está mal cortado.
-- Los commits salen a medida que avanza el trabajo, con tiempo real entre uno y otro. Prohibido acumular
-  veinte commits con la misma fecha y hora.
-- Nunca reescribas ni falsees fechas: nada de `GIT_AUTHOR_DATE`, `GIT_COMMITTER_DATE`, `--date`, ni `rebase`
+- Un commit por paso verificable: cambias algo, corres las pruebas del paquete tocado, commiteas.
+- Los commits salen a medida que avanza el trabajo, con tiempo real entre uno y otro. **Prohibido acumular
+  veinte commits con la misma fecha y hora.**
+- Nunca reescribas ni falsees fechas: nada de `GIT_AUTHOR_DATE`, `GIT_COMMITTER_DATE`, `--date` ni `rebase`
   para repartir commits. Tampoco se crean en lote al final de la tarea.
-- Antes de empezar cada sesión: `git config user.email` debe ser el tuyo. Si el agente va a commitear, es
-  esa identidad la que firma.
-- Sin trailer `Co-Authored-By` y sin la línea "Generated with Claude Code" en commits ni en PRs (regla de
-  repos universitarios). Dile esto a tu agente al arrancar.
-- Mensajes en inglés, prefijo convencional: `feat`, `fix`, `refactor`, `docs`, `ci`, `test`.
-  Ejemplos: `refactor: move internal/rutas to internal/domain`, `test: cover the two-requests-for-last-seat race`.
+- Antes de cada sesión revisa que `git config user.email` sea el tuyo.
+- **Sin trailer `Co-Authored-By` y sin la línea "Generated with ..."** en commits ni en PRs, sea cual sea
+  la herramienta que uses. El check `sin-coautor` rechaza el PR. Díselo a tu agente al arrancar.
+- Mensajes en inglés con prefijo convencional: `feat`, `fix`, `refactor`, `docs`, `ci`, `test`.
 - Un PR por tarea, con 3 a 8 commits, y `Closes #N` en la descripción.
 
-## 4. Tus tareas J-01 a J-10
+## 4. Reglas de oro
 
-Cada tarea es una issue en `Subete-UD/trip-forge-crud` y un PR. Orden recomendado: J-01 a J-06 en
-secuencia (cada una compila sobre la anterior), J-07 y J-08 en cualquier momento después de J-04,
-J-09 y J-10 al final. WIP máximo: 2 tareas en curso a la vez. J-09 queda bloqueada por K-06 (Kevin publica la plantilla de CI en `trip-forge-infra`, `docs/plantilla-ci/`): hasta que exista, no abras ese PR.
+- Dependencias hacia adentro: `adapters` usa `app`, `app` usa `domain`. Los puertos (interfaces) los
+  declara `app`, no los adaptadores. `domain` no importa `net/http`, `chi`, `mongo-driver` ni `os.Getenv`.
+- Código corto y plano: funciones pequeñas, sin generics ni capas extra, sin interfaces sin consumidor.
+- Identificadores en español como el dominio (`Ruta`, `CuposDisponibles`, `AjustarCupos`).
+- Comenta solo el porqué (una carrera, un límite del enunciado), no lo que el código ya dice.
+- Contrato, handler y prueba van en el mismo cambio.
+- `go fmt ./...`, `go vet ./...` y `go test -race ./...` en verde antes de cada commit.
+- Secretos y tokens solo por entorno; nunca en logs, contratos ni commits.
+- Coordenadas GeoJSON `[longitud, latitud]`; fechas de salida en UTC.
+- No toques el contrato sin tocar sus pruebas ni al revés.
 
-Las citas son del enunciado (`X1.cluster-subete.md`, sección 4.1) y, donde la tarea no es una historia de
-usuario, de `AGENTS.md` del repo.
+## 5. Tus tareas J-01 a J-10
 
-### J-01. Repo nuevo desde el historial
+Cada tarea es una issue en `Subete-UD/trip-forge-crud` y un PR. Las citas son del enunciado (`X1.cluster-subete.md`, en el repo viejo). Los números de línea son del commit `2cbae04`.
+Orden: J-01 a J-04 en secuencia; J-05 a J-07 en cualquier orden después de J-04; J-08 después de J-05; J-09 y J-10 al final. J-10 espera a K-05 para la parte de CI.
 
-- **Requisito** (`AGENTS.md`): "El CRUD es el único dueño de MongoDB." El CRUD no debe enlazar nada del MID.
-- **Objetivo:** que `trip-forge-crud` compile solo con lo del CRUD, tenga su propio nombre de módulo y su CI en verde.
-- **Archivos:**
-  - Cambia: `go.mod` (módulo `github.com/git-init-ud/trip-forge` -> `github.com/Subete-UD/trip-forge-crud`)
-    y todos los imports internos.
-  - `.github/workflows/go.yml` (heredado): valida solo `api/rutas-crud.openapi.yaml`, quita `docker compose config`
-    y conserva `go vet`, `go test` y `go build`. Es el primer commit: sin él, todo PR sale en rojo.
-  - `.env.example` (heredado, no es nuevo): ajústalo; quita las variables del MID (`ORS_*`, `REPUTACION_*`,
-    `RUTAS_*`, `RADIO_M` y similares) y deja las del CRUD.
-  - Borra los directorios completos `internal/mid` e `internal/matching` (con sus pruebas): son del MID, y
-    `internal/mid` importa `clients/rutas.go` y `clients/reputacion.go`, así que `go build` se rompe si
-    borras esos dos archivos antes.
-  - Borra lo del MID si vino en el historial filtrado: `internal/httpapi/mid.go`,
-    `internal/httpapi/mid_solicitudes.go`, `internal/httpapi/server_mid.go`, `internal/httpapi/trazados.go`
-    (es el handler `POST /interno/trazados` del MID; Yader lo conserva en su repo), sus `*_test.go`,
-    `internal/clients/reputacion.go`, `internal/clients/rutas.go` y sus pruebas, `test/integration/mid_*_test.go`.
-  - `internal/clients/vial.go`: deja solo `GeneradorVial` y `ClienteGeneradorMID`; borra `ClienteORS`
-    (openrouteservice es del MID). J-06 mueve lo que queda.
-  - `errores.go` y `rutas.go` en `internal/httpapi` usan `clients.ErrNoDisponible`; ese error queda por ahora.
+### J-01. Esqueleto del repo: módulo, config y /health
+
+- **Qué es:** El repo solo tiene README. Esta tarea deja un servicio mínimo que arranca y responde `/health`, con la estructura hexagonal vacía lista para llenar.
+- **Fuente en el repo de referencia (commit 2cbae04):**
+  - `go.mod` (go 1.27.0, chi/v5 v5.5.0) y `.gitignore`
+  - `cmd/rutas-crud/main.go:26` `ejecutar()`: lee la configuración, crea los adaptadores y arranca
+  - `internal/httpapi/server.go:17-73`: `salud`, `router` (solo health), `direccion` (HTTP_ADDR), `ServirRutas` con timeouts y apagado
+- **Destino (nuevo):** `go.mod`, `.gitignore`, `.env.example`; `cmd/rutas-crud/main.go`; `internal/config/config.go`; `internal/adapters/http/servidor.go` (solo `/health` por ahora); carpetas vacías `internal/domain` e `internal/app` con un `doc.go`
 - **Pasos:**
-  1. Recorta `go.yml` como se describe arriba. Commit `ci: trim the inherited workflow`.
-  2. `go mod edit -module github.com/Subete-UD/trip-forge-crud` y reescribe los imports. Commit `refactor: rename module to trip-forge-crud`.
-  3. Borra primero `internal/mid` e `internal/matching`, luego el resto de lo del MID; corre `go build ./...` y arregla lo que se rompa. Commit `refactor: drop MID code from the CRUD repo`.
-  4. Quita `ClienteORS` de `vial.go` y su prueba. Commit `refactor: drop the openrouteservice client`.
-  5. `go mod tidy` (el driver de Mongo se queda, chi también). Commit `refactor: tidy go.mod`.
-  6. Ajusta `.env.example`. Commit `docs: keep only CRUD variables in .env.example`.
-- **Hecho cuando:** `go build ./...` y `go test ./...` pasan, `internal/mid` e `internal/matching` ya no existen, el CRUD no enlaza `matching` ni `mid` y el PR muestra el workflow en verde.
-- **Verificación:**
-  ```bash
-  go build ./... && go vet ./... && go test ./... && test ! -d internal/mid && test ! -d internal/matching && ! go list -deps ./cmd/rutas-crud | grep -E 'matching|internal/mid'
-  ```
+  1. `go mod init github.com/Subete-UD/trip-forge-crud` y `go get github.com/go-chi/chi/v5@v5.5.0`.
+  2. `config.Config` con HTTP_ADDR (por defecto `127.0.0.1:8081`), MONGODB_URI (`mongodb://127.0.0.1:27017`), MONGODB_DB (`trip_forge`), MID_URL (`http://127.0.0.1:8082`), MID_TIMEOUT_MS (5000, un valor inválido vuelve al defecto), GATEWAY_SECRET, CORS_ORIGINS.
+  3. Servidor chi con `GET /health` y los timeouts del original: ReadHeader 5 s, Read y Write 15 s, Idle 60 s, apagado con 10 s.
+  4. `.env.example` solo con las variables del CRUD más MONGODB_TEST_URI.
+- **Hecho cuando:** `go run ./cmd/rutas-crud` arranca y `curl -i localhost:8081/health` da 200. `go vet ./...` y `go test ./...` pasan.
+- **Verifica con:** `go vet ./... && go test ./... && go run ./cmd/rutas-crud`
 
-### J-02. `internal/domain`
+### J-02. Contrato OpenAPI del CRUD
 
-- **Requisito R-HU1:** "Como conductor, quiero publicar mi ruta con horario, cupos y precio para ofrecer mi
-  viaje. Rechaza `cuposTotales` menor a 1 o mayor a 6, precio negativo, salida en el pasado y trazados con
-  menos de 2 puntos (400)."
-- **Requisito R-HU3:** "Cerrar una ruta con reservas confirmadas responde 409."
-- **Objetivo:** el modelo y las reglas puras viven en `domain`, sin HTTP ni Mongo.
-- **Archivos (viejo -> nuevo, con `git mv`, y `package domain`):**
-  - `internal/rutas/ruta.go` -> `internal/domain/ruta.go`
-  - `internal/rutas/creacion.go` -> `internal/domain/creacion.go` (validaciones R-HU1)
-  - `internal/rutas/actualizacion.go` -> `internal/domain/actualizacion.go`
-  - `internal/rutas/cierre.go` -> `internal/domain/cierre.go` (regla de cierre R-HU3: `ValidarCierre`)
-  - `internal/rutas/cupos.go`, `errores.go`, `listado.go` -> `internal/domain/` con el mismo nombre
-  - los `*_test.go` de `internal/rutas/` viajan con su archivo.
+- **Qué es:** El contrato es lo que consumen los otros grupos. Se trae igual al original y se usa de guía para J-05 y J-06.
+- **Fuente en el repo de referencia (commit 2cbae04):**
+  - `api/rutas-crud.openapi.yaml` (821 líneas, v0.4.0): `/health` :38, `/rutas` :58 (GET :60, POST :137), `/rutas/{id}` :222 (GET, PUT :252, DELETE :337), `/rutas/{id}/cupos` :380 (PATCH :384); componentes: seguridad `clusterSecret` :451, respuestas :498, esquemas :572
+- **Destino (nuevo):** `api/rutas-crud.openapi.yaml`
 - **Pasos:**
-  1. `git mv` de todo y `package domain`; actualiza imports (`rutas.` -> `domain.`) en los demás paquetes. Commit `refactor: move internal/rutas to internal/domain`.
-  2. Renombra el tipo `LineString` a `Trazado` (el plan lo llama así; deja la constante `TipoLineString`, es el valor GeoJSON). Commit `refactor: rename LineString to Trazado`.
-  3. Revisa que `domain` no importe nada de afuera salvo la biblioteca estándar. Si algo se cuela, sácalo. Commit `refactor: keep domain free of external imports`.
-  4. Si falta cubrir una regla (salida igual al instante actual, 7 cupos, trazado de 1 punto), agrega la prueba. Commit `test: cover R-HU1 boundaries`.
-- **Hecho cuando:** `internal/rutas` ya no existe y todas las pruebas de dominio pasan desde `internal/domain`.
-- **Verificación:**
-  ```bash
-  go test ./internal/domain/... && ! go list -deps ./internal/domain | grep -E 'net/http|chi|mongo|adapters'
-  ```
+  1. Copia el archivo tal cual desde el repo de referencia.
+  2. Léelo completo y anota en el PR la lista de operaciones, sus códigos de respuesta y el formato de error `{codigo, mensaje, detalle}`.
+  3. No cambies rutas, campos ni códigos: los otros grupos dependen de él.
+- **Hecho cuando:** `npx --yes @apidevtools/swagger-cli@4.0.4 validate api/rutas-crud.openapi.yaml` pasa. El PR resume las cinco operaciones del CRUD.
+- **Verifica con:** `npx --yes @apidevtools/swagger-cli@4.0.4 validate api/rutas-crud.openapi.yaml`
 
-### J-03. `internal/app`: casos de uso y puertos
+### J-03. internal/domain: tipos y validaciones de rutas
 
-- **Requisitos:** R-HU1, R-HU2 y R-HU3 (textos en J-02 y J-04).
-- **Objetivo:** sacar la lógica de los handlers y dejarla en casos de uso testeables sin red.
-- **Archivos (todos nuevos en `internal/app/`):** `puertos.go`, `publicar.go`, `obtener.go`, `listar.go`,
-  `editar.go`, `cerrar.go`, `cupos.go` y pruebas con un almacén en memoria.
-  - `AlmacenRutas`: hoy vive en `internal/httpapi/rutas.go` línea 16 (es la violación que corriges).
-    Se mueve a `internal/app/puertos.go` con los mismos seis métodos.
-  - `GeneradorTrazado`: reemplaza a `clients.GeneradorVial` (`internal/clients/vial.go` línea 23):
-    `Generar(ctx, origen, destino domain.Punto) (domain.Trazado, error)`.
-  - Error `ErrTrazadoNoDisponible` en `app`, en lugar de `clients.ErrNoDisponible`.
-  - La lógica sale de los handlers: `crearRuta` (generar trazado, `ValidarSinTrazado`, `Nueva`, `Crear`),
-    `actualizarRuta` (`Validar`, `Actualizar`), `cerrarRuta`, `ajustarCupos`.
+- **Requisito** (R-HU1): "Como conductor, quiero publicar mi ruta con horario, cupos y precio para ofrecer mi viaje."
+- **Qué es:** El dominio vive hoy en `internal/rutas` y debe quedar puro: sin `net/http`, sin Mongo, sin variables de entorno.
+- **Fuente en el repo de referencia (commit 2cbae04):**
+  - `internal/rutas/ruta.go:12-74`: `Estado` (abierta, llena, cerrada), `CuposMaximos=6`, `CuposMinimos=1`, `DeltaMaximo=6`, `Punto`, `LineString`, `Lugar`, `Ruta`, `Ocupados()`
+  - `internal/rutas/errores.go:5-39`: `ErrNoEncontrada`, `ErrSinCupos`, `ErrCuposExcedidos`, `ErrRutaCerrada`, `ErrNoAutorizado`, `ErrReservasActivas`, `ErrorValidacion{Campo,Motivo}`
+  - `internal/rutas/creacion.go:14-139`: `CrearRuta`, `Validar` :26, `Nueva` :72, `validarLugar` :94, `validarCoordenadas` :119
+  - `internal/rutas/actualizacion.go:8-84`: `ActualizarRuta`, `ValidarContra` :48, `Aplicar` :64
+  - `internal/rutas/cierre.go:6` `ValidarCierre`, `internal/rutas/cupos.go:6` `ValidarDelta`, `internal/rutas/listado.go:11-67` (límite 20 por defecto, 100 máximo)
+  - Pruebas: `creacion_test.go` (4), `actualizacion_test.go` (6)
+- **Destino (nuevo):** `internal/domain/` (ruta.go, errores.go, creacion.go, actualizacion.go, cierre.go, cupos.go, listado.go) y sus pruebas
 - **Pasos:**
-  1. Crea `puertos.go` con las dos interfaces. Commit `feat: declare AlmacenRutas and GeneradorTrazado ports in app`.
-  2. `PublicarRuta` con su prueba (incluye el camino con trazado generado y el camino con `generador == nil`). Commit `feat: add PublicarRuta use case`.
-  3. `ObtenerRuta` y `ListarRutas`. Commit `feat: add read use cases`.
-  4. `EditarRuta`, `CerrarRuta`. Commit `feat: add EditarRuta and CerrarRuta use cases`.
-  5. `AjustarCupos` (valida delta con `domain.ValidarDelta`, delega al almacén). Commit `feat: add AjustarCupos use case`.
-  - Una struct pequeña (`almacen`, `generador`, `ahora func() time.Time`) con un método por caso. Nada más.
-- **Hecho cuando:** los casos de uso se prueban sin HTTP ni Mongo y `app` solo importa `domain`.
-- **Verificación:**
-  ```bash
-  go test -race ./internal/app/... && ! go list -deps ./internal/app | grep -E 'adapters|net/http|mongo'
-  ```
+  1. Porta primero las pruebas y luego el código que las hace pasar.
+  2. Reglas de publicación, en este orden, cada una devuelve `ErrorValidacion{campo, motivo}`: conductorId no vacío; origen y destino con nombre y `Point` válido; salida posterior a ahora; cuposTotales de 1 a 6; precioTotal mayor o igual a 0; trazado `LineString` con al menos 2 posiciones válidas.
+  3. Una coordenada válida son dos números `[longitud, latitud]`, sin NaN ni infinito, longitud en [-180, 180] y latitud en [-90, 90].
+  4. `Nueva` recorta el conductor, pasa la salida a UTC, pone disponibles igual a totales y estado abierta, y genera el id `ruta-` más 16 hex de `crypto/rand`.
+  5. Cierre: con ocupados mayor que 0 da `ErrReservasActivas`; cerrar una ruta ya cerrada no falla.
+  6. Delta de cupos: 0 o valor absoluto mayor que 6 es inválido.
+- **Hecho cuando:** Las pruebas del dominio pasan sin Mongo. `internal/domain` no importa `net/http`, `chi` ni `mongo-driver`.
+- **Verifica con:** `go test -race ./internal/domain/...`
 
-### J-04. `adapters/mongo`
+### J-04. internal/app: casos de uso y puertos
 
-- **Requisito R-HU2:** "Como sistema de reservas, quiero descontar un cupo de forma atómica para no vender
-  de más. `PATCH` con `delta: -1` cuando `cuposDisponibles` es 0 responde 409 `sin_cupos`. Si dos peticiones
-  simultáneas piden el último cupo, una responde 200 y la otra 409. Prueben esto con un script. Cuando los
-  cupos llegan a 0, la ruta pasa a `llena`; al devolver un cupo vuelve a `abierta`."
-- **Objetivo:** el repositorio implementa `app.AlmacenRutas`, crea el índice 2dsphere y demuestra la carrera
-  del último cupo contra Mongo real.
-- **Archivos:**
-  - `internal/mongorutas/repositorio.go` -> `internal/adapters/mongo/repositorio.go` (`package mongorutas`):
-    `AsegurarIndices()` (índice `trazado_2dsphere`) y `AjustarCupos()` con `ajuste()` ya existen.
-  - `internal/mongorutas/repositorio_test.go` -> `internal/adapters/mongo/repositorio_test.go`.
-  - Prueba nueva con Mongo real: `internal/adapters/mongo/cupos_test.go` (nuevo), que se omite si falta
-    `MONGODB_TEST_URI`. La versión por HTTP que ya existe es `test/integration/cupos_test.go`
-    (`TestDosSolicitudesPorElUltimoCupo`); esa se queda y se ajusta en J-05.
-  - `cmd/rutas-crud/main.go`: cambia la aserción `var _ httpapi.AlmacenRutas = (*mongorutas.Repositorio)(nil)`
-    por `var _ app.AlmacenRutas = ...`.
+- **Requisito** (R-HU3): "Como conductor, quiero editar o cerrar mi ruta, pero sin dejar a pasajeros colgados."
+- **Qué es:** Hoy el puerto del almacén vive en el paquete HTTP y el del generador en `clients`. Deben declararse en `app`, que es quien los necesita.
+- **Fuente en el repo de referencia (commit 2cbae04):**
+  - `internal/httpapi/rutas.go:16` interfaz `AlmacenRutas` (la lista de operaciones que necesita el CRUD del almacén)
+  - `internal/clients/vial.go:23` interfaz `GeneradorVial` (`Generar(ctx, origen, destino) (LineString, error)`)
+  - `internal/httpapi/rutas.go:100-240`: qué hace cada handler antes de llamar al almacén (`crearRuta` con `generarTrazado`, `actualizarRuta`, `cerrarRuta`, `ajustarCupos`)
+- **Destino (nuevo):** `internal/app/puertos.go`; `internal/app/rutas.go` con los casos de uso; pruebas con almacén y generador en memoria
 - **Pasos:**
-  1. `git mv` y actualiza imports a `domain`. Commit `refactor: move mongorutas to adapters/mongo`.
-  2. Compila contra el puerto con la aserción en `main.go`. Commit `refactor: assert the mongo repository implements app.AlmacenRutas`.
-  3. Prueba de índices: tras `AsegurarIndices` existe `trazado_2dsphere`. Commit `test: assert the 2dsphere index exists`.
-  4. Prueba de carrera: ruta con 1 cupo, dos goroutines llaman `AjustarCupos(id, -1)`; exactamente una devuelve `nil`
-     y la otra `domain.ErrSinCupos`; el documento queda con 0 cupos y estado `llena`. Commit `test: two concurrent requests for the last seat`.
-- **Hecho cuando:** la prueba de carrera pasa 20 veces seguidas con `-race` contra Mongo real.
-- **Verificación:**
-  ```bash
-  docker run -d --rm --name mongo-test -p 127.0.0.1:27017:27017 mongo:8.0
-  MONGODB_TEST_URI=mongodb://127.0.0.1:27017 go test -race -count=20 ./internal/adapters/mongo/...
-  docker rm -f mongo-test
-  ```
+  1. Declara los puertos `AlmacenRutas` y `GeneradorTrazado` en `puertos.go`.
+  2. Casos de uso: `PublicarRuta` (valida, si piden generar trazado lo pide al puerto, guarda), `ObtenerRuta`, `ListarRutas`, `EditarRuta` (solo el dueño, `ValidarContra`), `CerrarRuta` (`ValidarCierre`), `AjustarCupos` (`ValidarDelta`).
+  3. Cada caso de uso se prueba con dobles en memoria, sin HTTP ni Mongo.
+- **Hecho cuando:** `internal/app` solo importa `internal/domain`. Cada caso de uso tiene al menos una prueba de éxito y una de error.
+- **Verifica con:** `go test -race ./internal/app/...`
 
-### J-05. `adapters/http`
+### J-05. adapters/mongo: índice 2dsphere y ajuste atómico de cupos
 
-- **Requisito R-HU1:** "Rechaza `cuposTotales` menor a 1 o mayor a 6, precio negativo, salida en el pasado y
-  trazados con menos de 2 puntos (400)."
-- **Requisito R-HU2:** "`PATCH` con `delta: -1` cuando `cuposDisponibles` es 0 responde 409 `sin_cupos`."
-- **Requisito R-HU3:** "Cerrar una ruta con reservas confirmadas responde 409."
-- **Objetivo:** capa HTTP delgada: decodifica, llama a un caso de uso de `app`, traduce errores.
-- **Archivos (viejo -> nuevo; `package httpapi`):**
-  - `internal/httpapi/rutas.go` -> `internal/adapters/http/rutas.go` (los handlers llaman a `app`, no al almacén)
-  - `internal/httpapi/solicitudes.go` -> `internal/adapters/http/solicitudes.go`
-  - `internal/httpapi/errores.go` -> `internal/adapters/http/errores.go` (error `{codigo,mensaje,detalle}`)
-  - `internal/httpapi/identidad.go` -> `internal/adapters/http/identidad.go` (`X-Cluster-Secret`, `X-Usuario-Id`)
-  - `internal/httpapi/cors.go`, `middleware.go`, `server.go` -> `internal/adapters/http/` (`/health` está en `server.go`)
-  - sus pruebas: `rutas_test.go`, `server_test.go`, `main_test.go`, `cors_test.go`, `cors_router_test.go`
-  - `internal/config/config.go` (nuevo): `Config` con `HTTP_ADDR`, `MONGODB_URI`, `MONGODB_DB`, `MID_URL`,
-    `MID_TIMEOUT_MS`, `GATEWAY_SECRET`, `CORS_ORIGINS`, hoy dispersas entre `cmd/rutas-crud/main.go` y los paquetes.
-  - `test/integration/{main,crud_helpers,crud_listado,crud_edicion,cupos}_test.go`: ajusta imports.
-    Los `mid_*_test.go` ya los quitaste en J-01.
+- **Requisito** (R-HU2): "Como sistema de reservas, quiero descontar un cupo de forma atómica para no vender de más."
+- **Qué es:** El CRUD es el único dueño de MongoDB. El descuento de cupos debe ser una sola escritura condicional para que dos reservas no compren el último asiento.
+- **Fuente en el repo de referencia (commit 2cbae04):**
+  - `internal/mongorutas/repositorio.go:23-451`: `AsegurarIndices` :62, `Crear` :86, `Reemplazar` :98, `Listar` :114, `Obtener` :144, `Actualizar` :157, `Cerrar` :198, `AjustarCupos` :243, `ajuste` :398, `estadoSegun` :429, `conflictoDeAjuste` :437
+  - `internal/mongorutas/repositorio_test.go` (5 pruebas de los constructores de filtros)
+  - `test/integration/cupos_test.go` (9 pruebas con Mongo real; `t.Skip` si falta MONGODB_TEST_URI)
+- **Destino (nuevo):** `internal/adapters/mongo/repositorio.go` y sus pruebas; `internal/adapters/mongo/cupos_integracion_test.go`
 - **Pasos:**
-  1. `git mv` y arregla imports. Commit `refactor: move httpapi to adapters/http`.
-  2. Los handlers reciben el caso de uso en vez de `AlmacenRutas`; `errores.go` traduce `domain.Err*` y `app.ErrTrazadoNoDisponible`. Commit `refactor: handlers call app use cases`.
-  3. Quita de `errores.go` y `rutas.go` toda referencia a `clients`. Commit `refactor: drop the clients dependency from the HTTP adapter`.
-  4. Crea `internal/config/config.go` y úsalo desde `cmd/rutas-crud/main.go`. Commit `feat: load configuration from the environment in internal/config`.
-  5. Verifica que 400, 403, 404, 409 conservan sus códigos (`solicitud_invalida`, `no_autorizado`, `no_encontrada`,
-     `sin_cupos`, `cupos_excedidos`, `ruta_cerrada`, `reservas_activas`). Commit `test: pin error codes of the CRUD contract`.
-- **Hecho cuando:** ningún handler importa `adapters/mongo` ni `domain` más allá de tipos de entrada y salida, y las
-  57 pruebas de `httpapi` pasan en la nueva ubicación.
-- **Verificación:**
-  ```bash
-  go test -race ./internal/adapters/http/... && MONGODB_TEST_URI=mongodb://127.0.0.1:27017 go test -race ./test/integration/...
-  ```
+  1. Implementa `AlmacenRutas` con `mongo-driver/v2` v2.10.1.
+  2. Índices (un solo `CreateMany`): `{trazado: "2dsphere"}` llamado `trazado_2dsphere`, `{salida: 1}` y `{conductorId: 1}`.
+  3. Descuento (`delta < 0`): `FindOneAndUpdate` con filtro `{_id, estado: "abierta", cuposDisponibles: {$gte: -delta}}` y actualización por pipeline `$set cuposDisponibles = $subtract[$cuposDisponibles, -delta]`.
+  4. Devolución (`delta > 0`): filtro con estado abierta o llena y `$expr` de que disponibles más delta no pase de totales.
+  5. En ambos casos el mismo `$set` cambia el estado con `$cond`: si los nuevos cupos son 0, `llena`; si no, `abierta`.
+  6. Si no hay documento, relee la ruta y clasifica: no existe es `ErrNoEncontrada`; descuento sin cupos o ruta no abierta es `ErrSinCupos`; devolución a una ruta cerrada es `ErrRutaCerrada`; pasarse de totales es `ErrCuposExcedidos`. Hasta 3 intentos.
+  7. Cierre: `UpdateOne` con filtro del dueño, estado distinto de cerrada y `$expr` de disponibles igual a totales; si no coincide, relee y devuelve `ErrNoAutorizado` o `ErrReservasActivas`.
+  8. Prueba con Mongo real: dos peticiones simultáneas por el último cupo dan exactamente un éxito y un `ErrSinCupos`.
+- **Hecho cuando:** La prueba de concurrencia pasa con `MONGODB_TEST_URI`. Solo este paquete importa `mongo-driver`.
+- **Verifica con:** `MONGODB_TEST_URI=mongodb://127.0.0.1:27017 go test -race ./internal/adapters/mongo/...`
 
-### J-06. `adapters/mid`
+### J-06. adapters/http: handlers, errores, cabecera del gateway y /health
 
-- **Requisito R-HU1:** "Rechaza ... trazados con menos de 2 puntos (400)." Cuando el conductor pide trazado
-  automático, el CRUD debe validar el LineString que devuelve el MID antes de guardarlo.
-- **Objetivo:** el cliente de `POST /interno/trazados` vive en un adaptador y cumple el puerto `app.GeneradorTrazado`.
-- **Archivos:**
-  - `internal/clients/vial.go` (`ClienteGeneradorMID`, `NuevoClienteGeneradorMID`) -> `internal/adapters/mid/cliente.go`
-  - la parte de `internal/clients/vial_test.go` que prueba ese cliente -> `internal/adapters/mid/cliente_test.go`
-  - de `internal/clients/clientes.go` copia solo lo que use el cliente (propagación de `X-Request-Id`, plazo, cierre
-    del cuerpo). Después `internal/clients/` se borra entera.
-  - `cmd/rutas-crud/main.go`: recompone con `config.Config`, el repositorio, el cliente MID y `app`.
+- **Requisito** (R-HU3): "Como conductor, quiero editar o cerrar mi ruta, pero sin dejar a pasajeros colgados."
+- **Qué es:** Los handlers traducen HTTP a casos de uso y nada más. Aquí viven también los middlewares compartidos que el MID duplicará por su cuenta.
+- **Fuente en el repo de referencia (commit 2cbae04):**
+  - `internal/httpapi/rutas.go:27-240`: `RouterRutas` con rutas y orden de middlewares (requestID, registrar, cors, secretoGateway, recuperar), handlers `listarRutas`, `crearRuta` (201 con `Location`), `obtenerRuta`, `actualizarRuta`, `cerrarRuta` (204), `ajustarCupos`
+  - `internal/httpapi/solicitudes.go:17-254`: DTOs, `leerFiltroListado` :139, `decodificar` :211 (JSON obligatorio, tope 1 MiB, sin campos desconocidos ni datos al final)
+  - `internal/httpapi/errores.go:26-129`: cuerpo `{codigo, mensaje, detalle}` y la tabla error de dominio a HTTP
+  - `internal/httpapi/identidad.go:15-65`: `X-Usuario-Id`, `X-Cluster-Secret`, comparación en tiempo constante
+  - `internal/httpapi/cors.go:32-112`, `middleware.go:19-120`
+  - Pruebas: `rutas_test.go` (28), `cors_test.go` (8), `cors_router_test.go` (2), `server_test.go` (1)
+- **Destino (nuevo):** `internal/adapters/http/` (router, handlers, solicitudes, errores, identidad, cors, middleware); `internal/config/config.go` completo
 - **Pasos:**
-  1. `git mv` del cliente y su prueba, adaptado a `domain.Punto` y `domain.Trazado`. Commit `refactor: move the MID client to adapters/mid`.
-  2. Aserción `var _ app.GeneradorTrazado = (*ClienteGeneradorMID)(nil)`. Commit `refactor: implement the GeneradorTrazado port`.
-  3. Borra `internal/clients/`. Commit `refactor: remove the clients package`.
-  4. `main.go` compone todo y sigue por debajo de ~60 líneas. Commit `refactor: compose the service in main`.
-- **Hecho cuando:** `internal/clients` no existe, el CRUD arranca y `POST /rutas` con `generarTrazado: true` sigue
-  respondiendo igual contra un MID de prueba.
-- **Verificación:**
-  ```bash
-  go test -race ./internal/adapters/mid/... && test ! -d internal/clients && go build ./cmd/rutas-crud
-  ```
+  1. Router chi con `GET /health`, `GET|POST /rutas`, `GET|PUT|DELETE /rutas/{id}` y `PATCH /rutas/{id}/cupos`.
+  2. Errores: `solicitud_invalida` 400 con `{campo, motivo}`, `no_encontrada` 404, `sin_cupos`, `cupos_excedidos`, `ruta_cerrada`, `reservas_activas` 409, `no_autorizado` 403, `ruta_vial_no_encontrada` 422, `dependencia_no_disponible` 503, `error_interno` 500.
+  3. Identidad: con GATEWAY_SECRET definido, todo menos `/health` y el preflight exige `X-Cluster-Secret` (401 si falta o no coincide). POST exige `X-Usuario-Id`, y si viene debe coincidir con el `conductorId` del cuerpo. PUT y DELETE siempre exigen `X-Usuario-Id`.
+  4. CORS desde CORS_ORIGINS (nunca `*`); valor por defecto `http://127.0.0.1:8090,http://localhost:8090`.
+  5. Porta primero las pruebas HTTP con `httptest` y dobles de los casos de uso.
+- **Hecho cuando:** Todas las pruebas HTTP portadas pasan. `main.go` solo lee config, crea adaptadores y arranca.
+- **Verifica con:** `go test -race ./internal/adapters/http/...`
 
-### J-07. `cmd/seed` con las 15 rutas
+### J-07. adapters/mid: cliente de /interno/trazados detrás del puerto GeneradorTrazado
 
-- **Requisito R-HU1:** "Se cargan 15 rutas semilla en una zona de la ciudad, acordadas con Reservas."
-- **Objetivo:** la semilla usa el dominio nuevo y sigue siendo repetible sin duplicar rutas.
-- **Archivos:** `cmd/seed/main.go`, `sembrar.go`, `semilla.go` y sus `*_test.go`. Cambian los imports a
-  `internal/domain` y `internal/adapters/mongo`. Los ids (`ruta-0001` a `ruta-0015`) y los conductores (`usr-01`...)
-  están acordados con el clúster: no los cambies sin hablar con Kevin (acuerdos K-08).
+- **Requisito** (R-HU1): "Como conductor, quiero publicar mi ruta con horario, cupos y precio para ofrecer mi viaje."
+- **Qué es:** Al publicar una ruta sin trazado, el CRUD pide la geometría al MID.
+- **Fuente en el repo de referencia (commit 2cbae04):**
+  - `internal/clients/vial.go:160-206`: `ClienteGeneradorMID` y `NuevoClienteGeneradorMID`
+  - `internal/clients/clientes.go:56-188`: cliente base (solo http/https, sin redirecciones, tope de respuesta de 4 MiB)
+  - `internal/clients/vial_test.go` (la parte del generador MID)
+- **Destino (nuevo):** `internal/adapters/mid/generador.go` y su prueba
 - **Pasos:**
-  1. Actualiza imports. Commit `refactor: point the seed at domain and adapters/mongo`.
-  2. Revisa que `semilla_test.go` exija exactamente 15 rutas, ids con prefijo `ruta-` y trazados válidos según
-     `domain`. Si alguna de esas comprobaciones falta, agrégala. Commit `test: pin the 15 seed routes`.
-  3. Prueba la guarda `SEED_FORCE`: revisa en `sembrar.go` qué hace hoy (sin la variable la semilla se niega a recargar
-     si ya hay rutas; con `SEED_FORCE=1` recarga, y Kevin la usa en sus pruebas e2e) y fija ese comportamiento con una prueba.
-     Commit `test: cover SEED_FORCE guard`.
-- **Hecho cuando:** `go run ./cmd/seed` dos veces seguidas deja exactamente 15 rutas.
-- **Verificación:**
-  ```bash
-  go test ./cmd/seed/... && MONGODB_URI=mongodb://127.0.0.1:27017 go run ./cmd/seed && MONGODB_URI=mongodb://127.0.0.1:27017 go run ./cmd/seed
-  ```
+  1. Implementa el puerto `GeneradorTrazado`: POST `{MID_URL}/interno/trazados` con `{origen, destino}`.
+  2. 422 es `ErrSinRutaVial`; cualquier otro estado distinto de 200 es dependencia no disponible; valida el trazado recibido con el dominio.
+  3. Plazo MID_TIMEOUT_MS y reenvío de `X-Cluster-Secret` y `X-Request-Id`.
+- **Hecho cuando:** Pruebas con `httptest`: éxito, 422, 5xx, timeout y trazado inválido.
+- **Verifica con:** `go test -race ./internal/adapters/mid/...`
 
-### J-08. OpenAPI: OAuth2 y alcances (parte CRUD de la issue de OAuth2 en contratos)
+### J-08. cmd/seed: 15 rutas de demostración
 
-- **Requisito** (`AGENTS.md`): "En operaciones de negocio, verifica identidad, propietario, scopes y cabecera del
-  gateway según el contrato acordado."
-- **Objetivo:** el contrato declara cómo se autentica cada operación y qué 401 y 403 puede devolver.
-- **Archivos:** `api/rutas-crud.openapi.yaml`. Hoy declara solo `securitySchemes.clusterSecret` (apiKey en
-  `X-Cluster-Secret`, línea ~451) y un `security:` global (línea 31). Agrega el esquema `oauth2` con flujo
-  `clientCredentials`, alcances por operación (propuesta: `rutas:leer` para `GET`, `rutas:escribir` para
-  `POST`/`PUT`/`DELETE` y también para `PATCH .../cupos`, que es lo que usa Reservas; son los alcances del
-  enunciado, no inventes otros; Kevin los confirma con el clúster en K-08) y responses `401` y `403` donde falten (`PUT` y `DELETE` ya traen 401 y 403).
+- **Qué es:** La demostración necesita datos semilla coherentes con los otros grupos.
+- **Fuente en el repo de referencia (commit 2cbae04):**
+  - `cmd/seed/main.go` (86 líneas): lee MONGODB_URI, MONGODB_DB, SEED_FORCE (`"1"`), MID_URL
+  - `cmd/seed/sembrar.go:26` `sembrar` y `mismaSemilla` :65
+  - `cmd/seed/semilla.go:33` `construirSemilla` (15 rutas `ruta-0001` a `ruta-0015`, conductores `usr-0N`, corredor de Bogotá, fechas relativas en `America/Bogota`)
+  - Pruebas: `sembrar_test.go` (5), `semilla_test.go` (2)
+- **Destino (nuevo):** `cmd/seed/` y sus pruebas
 - **Pasos:**
-  1. Define `oauth2` y los alcances en `components.securitySchemes`. Commit `docs: declare the oauth2 clientCredentials scheme`.
-  2. Aplica `security` por operación. Commit `docs: assign scopes per operation`.
-  3. Completa 401 y 403 y verifica que el código de cada uno coincida con `errores.go` (`no_autorizado` es 403). Commit `docs: document 401 and 403 responses`.
-- **Hecho cuando:** el contrato valida y cada operación nombra su alcance. El servicio no verifica el token (lo hace
-  el gateway); eso queda escrito en la descripción del esquema.
-- **Verificación:**
-  ```bash
-  npx --yes @apidevtools/swagger-cli@4.0.4 validate api/rutas-crud.openapi.yaml
-  ```
+  1. Porta el comando usando el adaptador Mongo y el puerto del almacén.
+  2. Un segundo arranque no pisa una ruta que cambió, salvo con `SEED_FORCE=1`.
+  3. Al final imprime el `curl` de demostración contra MID_URL.
+  4. Los ids definitivos se acuerdan con los grupos B y C (tarea K-09).
+- **Hecho cuando:** `go run ./cmd/seed` carga las 15 rutas y respeta `SEED_FORCE`.
+- **Verifica con:** `MONGODB_TEST_URI=mongodb://127.0.0.1:27017 go test ./cmd/seed/...`
 
-### J-09. Test de arquitectura, Dockerfile y CI
+### J-09. OpenAPI del CRUD: OAuth2 clientCredentials y alcances por operación
 
-- **Requisito** (`AGENTS.md`): "Mantén `cmd/` pequeño." y "Mantén el cálculo de distancias y ranking independiente
-  de HTTP y Mongo." En el CRUD, lo equivalente: el dominio no sabe de HTTP ni de Mongo.
-- **Objetivo:** que la regla de dependencias falle en CI si alguien la rompe, y que el servicio se construya como imagen.
-- **Archivos (todos nuevos salvo el workflow):**
-  - `internal/arquitectura_test.go`: recorre los paquetes con `go list -deps -f` (o `go/build`) y falla si `domain`
-    importa `adapters`, `net/http`, `go-chi/chi` o `mongo-driver`, o si `app` importa `adapters`.
-  - `Dockerfile` (nuevo): parte del `Dockerfile` de la plantilla de Kevin y compila `./cmd/rutas-crud`
-    (build multi-etapa con `golang:1.27` y una imagen final mínima).
-  - `.github/workflows/go.yml` (existe, ya recortado en J-01): reemplázalo por la plantilla de CI que Kevin publica en
-    `trip-forge-infra`, carpeta `docs/plantilla-ci/` (K-06: jobs `verify`, `image`, `publish`). Ajusta la ruta del
-    contrato a `api/rutas-crud.openapi.yaml` y deja los pasos propios del CRUD (Mongo).
-  - **Bloqueada por K-06:** el Dockerfile y el workflow salen de esa plantilla. Hasta que Kevin la publique, haz solo
-    el paso 1 y no abras el PR.
+- **Qué es:** El contrato solo declara el esquema `clusterSecret`; faltan los alcances y los errores 401 y 403.
+- **Fuente en el repo de referencia (commit 2cbae04):**
+  - `api/rutas-crud.openapi.yaml:451` esquema de seguridad actual y respuestas comunes :498
+- **Destino (nuevo):** `api/rutas-crud.openapi.yaml`
 - **Pasos:**
-  1. Test de arquitectura con un caso que falle a propósito (importa `net/http` en un `domain` de prueba) para ver que detecta. Commit `test: enforce the dependency rule between domain, app and adapters`.
-  2. Dockerfile desde la plantilla. Commit `ci: add the service Dockerfile`.
-  3. Workflow desde la plantilla. Commit `ci: adopt the per-PR pipeline template`.
-- **Hecho cuando:** el test de arquitectura está en verde, `docker build` termina y el PR muestra el job `verify` verde.
-- **Verificación:**
-  ```bash
-  go test -count=1 -run Arquitectura ./internal/ && docker build -t trip-forge-crud .
-  ```
+  1. Esquema `clientCredentials` con `rutas:leer` (GET) y `rutas:escribir` (POST, PUT, DELETE y el PATCH de cupos que usa Reservas).
+  2. Declara 401 y 403 con el formato `{codigo, mensaje, detalle}`.
+  3. Aclara que el token lo valida el gateway. No inventes otros alcances: los del enunciado son `rutas:leer`, `rutas:escribir`, `perfiles:leer` y `reservas:leer`.
+- **Hecho cuando:** `swagger-cli validate` pasa. Cada operación indica su alcance.
+- **Verifica con:** `npx --yes @apidevtools/swagger-cli@4.0.4 validate api/rutas-crud.openapi.yaml`
 
-### J-10. README breve
+### J-10. Test de arquitectura, Dockerfile, CI por PR y README
 
-- **Requisito:** no hay historia del enunciado. Criterio del plan: máximo unas 60 líneas.
-- **Objetivo:** que alguien nuevo entienda y levante el CRUD en un minuto.
-- **Archivos:** `README.md`. Kevin ya dejó en `main` el README breve y el diagrama hexagonal (K-03 hecha); tú completas:
-  qué es, cómo ejecutar y probar, tabla de variables de entorno (`HTTP_ADDR`, `MONGODB_URI`, `MONGODB_DB`, `MID_URL`,
-  `MID_TIMEOUT_MS`, `GATEWAY_SECRET`, `CORS_ORIGINS`, `MONGODB_TEST_URI`), endpoints (`/health`, `GET/POST /rutas`,
-  `GET/PUT/DELETE /rutas/{id}`, `PATCH /rutas/{id}/cupos`), quién lo mantiene, enlace a `trip-forge-infra`, y una
-  nota de que `identidad`, CORS y el JSON de error están duplicados a propósito.
-- **Pasos:** un commit para estructura y comandos (`docs: add run and test instructions`), otro para la tabla de
-  variables (`docs: document environment variables`), otro para endpoints y enlaces (`docs: list endpoints and owners`).
-- **Hecho cuando:** cada variable del README existe en el código y cada comando del README funciona copiado tal cual.
-- **Verificación:**
-  ```bash
-  wc -l README.md && for v in HTTP_ADDR MONGODB_URI MONGODB_DB MID_URL MID_TIMEOUT_MS GATEWAY_SECRET CORS_ORIGINS; do grep -rq "$v" cmd internal || echo "falta $v"; done
-  ```
+- **Qué es:** La regla hexagonal debe defenderse sola en CI y el servicio debe poder empaquetarse.
+- **Fuente en el repo de referencia (commit 2cbae04):**
+  - Plantilla de CI y Dockerfile que publica Kevin en `trip-forge-infra/docs/plantilla-ci/` (tarea K-05)
+- **Destino (nuevo):** `internal/arquitectura_test.go`; `Dockerfile`; `.github/workflows/ci.yml`; `README.md`
+- **Pasos:**
+  1. `internal/arquitectura_test.go`: recorre los paquetes con `go list -deps` o `go/build` y falla si `domain` importa `adapters`, `net/http`, `chi` o `mongo-driver`, o si `app` importa `adapters`. Pruébalo una vez rompiendo la regla a propósito.
+  2. Dockerfile multi-stage (distroless, usuario nonroot, `HTTP_ADDR=:8080`) y workflow por pull request adoptando la plantilla de Kevin. Esta parte espera a K-05.
+  3. Ajusta el README a lo real (endpoints, variables, comandos).
+- **Hecho cuando:** El test falla si se rompe la regla. El PR corre verify e image; la publicación solo ocurre al fusionar.
+- **Verifica con:** `go test ./internal/... && docker build -t crud .`
 
-## 5. Flujo Scrumban
 
-- Tablero: Project #2 (https://github.com/orgs/Subete-UD/projects/2). Columnas: Backlog, Ready, En curso, Revision, Hecho.
-- Tomas una tarjeta de **Ready**, nunca de Backlog. **WIP 2**: máximo dos tareas tuyas en curso. Máximo 3 PRs en
-  Revisión entre los tres. Kevin repone el Ready cada lunes con un máximo de 6 tarjetas.
-- Rama `feat/<n>-slug` (por ejemplo `feat/31-domain`), PR con `Closes #N`, squash al aprobar. Nadie aprueba su propio PR.
-- El revisor por defecto es el siguiente en el ciclo Kevin -> Jhojan -> Yader -> Kevin. **Yader revisa tus PRs; tú
-  revisas los de Kevin.** Responde los comentarios con commits nuevos, no reescribas lo ya revisado.
+## 6. Flujo Scrumban
 
-Comandos:
+- Tablero: https://github.com/orgs/Subete-UD/projects/2 (Backlog, Ready, En curso, Revisión, Hecho).
+- Máximo **2 tareas en curso** por persona. Toma la siguiente de Ready cuando termines una.
+- Rama `feat/<n>-<slug>`, PR con `Closes #N`, revisión de otra persona (ciclo Kevin → Jhojan → Yader → Kevin) y squash.
+- Nadie aprueba su propio PR. Aprobar es el botón **Approve**; un comentario no cuenta.
 
 ```bash
-# ver tus issues abiertas
-gh issue list --repo Subete-UD/trip-forge-crud --assignee @me --label tarea --state open
-gh issue view <N> --repo Subete-UD/trip-forge-crud
-
-# empezar una tarea
-git switch main && git pull --ff-only
-git switch -c feat/<N>-<slug>
-
-# abrir el PR cuando la tarea cumple su criterio de hecho
-git push -u origin feat/<N>-<slug>
-gh pr create --repo Subete-UD/trip-forge-crud --base main \
-  --title "feat: <resumen en inglés>" \
-  --body "Closes #<N>" \
-  --reviewer YeyoDev99
-
-# seguir el PR
-gh pr list --repo Subete-UD/trip-forge-crud --author Jhojan98
-gh pr checks <PR> --repo Subete-UD/trip-forge-crud
-
-# revisar un PR de Kevin
-gh pr checkout <PR> --repo Subete-UD/trip-forge-<repo>
-gh pr review <PR> --repo Subete-UD/trip-forge-<repo> --comment --body "<comentario concreto>"
+gh issue list -R Subete-UD/trip-forge-crud --assignee @me --label tarea
+gh pr create --fill --body "Closes #N"
 ```
 
-Mover tarjetas, si el Project no lo hace solo al abrir el PR (requiere `gh auth refresh -s project` una vez):
+## 7. Prompts de arranque para tu agente
 
-```bash
-gh project item-list 2 --owner Subete-UD --format json
-gh project field-list 2 --owner Subete-UD
-gh project item-edit --id <ITEM_ID> --project-id <PROJECT_ID> \
-  --field-id <STATUS_FIELD_ID> --single-select-option-id <OPTION_ID>
-```
+Pega primero el **prompt base** y luego el de la tarea que vas a hacer.
 
-El cuerpo del PR lleva solo `Closes #N` y, si ayuda, una lista corta de qué cambió y cómo lo verificaste. Nada de
-"Generated with Claude Code".
-
-## 6. Prompts de arranque para tu agente
-
-Pega primero el **bloque común** una vez por sesión, y luego el prompt de la tarea.
-
-Bloque común:
-
+**Prompt base**
 ```text
-Trabajas en trip-forge-crud (Go, chi, MongoDB), API CRUD de rutas. Arquitectura hexagonal: domain <- app <- adapters;
-cmd/rutas-crud/main.go es lo único que conoce a todos. Los puertos los declara internal/app/puertos.go. domain no
-importa adapters, net/http, chi ni mongo-driver. Código corto y plano: funciones pequeñas, sin generics, sin capas
-extra, identificadores en español como el dominio actual, sin comentarios que repitan el código. No cambies un
-contrato sin tocar su prueba. Regla de commits: un commit por paso verificable (cambia, corre los tests del paquete,
-commitea); nunca varios commits en lote al final; no uses GIT_AUTHOR_DATE, --date ni rebase para tocar fechas; antes
-de empezar confirma que git config user.email es el de Jhojan; mensajes en inglés con prefijo feat, fix, refactor,
-docs, ci o test; sin Co-Authored-By ni "Generated with Claude Code"; un PR por tarea con 3 a 8 commits y "Closes #N".
-No ejecutes git push ni gh pr create: dime cuándo la tarea está lista y lo hago yo.
+Trabajo en trip-forge-crud (Go, hexagonal: domain <- app <- adapters). El repo solo tiene README; el código de referencia está en ../trip-forge-referencia (commit 2cbae04). Reglas: portar entendiendo, no copiar carpetas; un commit por paso verificable con tiempo real entre commits; nunca fechas falsas; mensajes en inglés; sin Co-Authored-By ni 'Generated with'; identidad de git = la mía; go vet y go test -race en verde antes de cada commit.
 ```
 
-J-01:
+**J-01**
 ```text
-Tarea J-01. Primer commit, `ci: trim the inherited workflow`: en .github/workflows/go.yml valida solo
-api/rutas-crud.openapi.yaml, quita `docker compose config` y conserva go vet, go test y go build. Después renombra el
-módulo a github.com/Subete-UD/trip-forge-crud y reescribe los imports. Borra lo del MID que quedó del filtrado de
-historial, empezando por los directorios completos internal/mid e internal/matching (internal/mid importa
-clients/rutas y clients/reputacion), y luego internal/httpapi/{mid,mid_solicitudes,server_mid,trazados}.go y sus tests,
-internal/clients/{reputacion,rutas}.go y sus tests, test/integration/mid_*_test.go, y ClienteORS en
-internal/clients/vial.go. Corre go mod tidy. Ajusta .env.example (heredado): quita las variables del MID. Hecho cuando
-go build, go vet y go test pasan, internal/mid e internal/matching no existen y
-`go list -deps ./cmd/rutas-crud | grep -E 'matching|internal/mid'` está vacío. Un commit por paso.
+Tarea J-01 de trip-forge-crud: Esqueleto del repo: módulo, config y /health. Lee en el repo de referencia (../trip-forge-referencia, commit 2cbae04) lo que indica la tarea: go.mod, .gitignore, cmd/rutas-crud/main.go:26, ejecutar(), internal/httpapi/server.go:17-73, salud. Reescríbelo en `go.mod`, `.gitignore`, `.env.example`; `cmd/rutas-crud/main.go`; `internal/config/config.go`; `internal/adapters/http/servidor.go` (solo `/health` por ahora); carpetas vacías `internal/domain` e `internal/app` con un `doc.go` respetando domain <- app <- adapters (los puertos los declara app). No copies archivos enteros: antes de escribir cada función explícame qué hace, y escribe primero las pruebas. (1) `go mod init github.com/Subete-UD/trip-forge-crud` y `go get github.com/go-chi/chi/v5@v5.5.0`. (2) `config.Config` con HTTP_ADDR (por defecto `127.0.0.1:8081`), MONGODB_URI (`mongodb://127.0.0.1:27017`), MONGODB_DB (`trip_forge`), MID_URL (`http://127.0.0.1:8082`), MID_TIMEOUT_MS (5000, un valor inválido vuelve al defecto), GATEWAY_SECRET, CORS_ORIGINS. (3) Servidor chi con `GET /health` y los timeouts del original: ReadHeader 5 s, Read y Write 15 s, Idle 60 s, apagado con 10 s. (4) `.env.example` solo con las variables del CRUD más MONGODB_TEST_URI. Haz un commit por paso verificable, con tiempo real entre commits, mensajes en inglés con prefijo (feat, fix, refactor, docs, ci, test) y SIN Co-Authored-By ni 'Generated with'. Verifica con: go vet ./... && go test ./... && go run ./cmd/rutas-crud.
 ```
 
-J-02:
+**J-02**
 ```text
-Tarea J-02. Con git mv, mueve internal/rutas/*.go (y sus tests) a internal/domain con package domain y actualiza los
-imports. Luego renombra el tipo LineString a Trazado (conserva TipoLineString). domain solo puede importar la
-biblioteca estándar. Mantén las validaciones de R-HU1 (cuposTotales 1 a 6, precio no negativo, salida futura, trazado
-con al menos 2 posiciones) y ValidarCierre de R-HU3. Verifica con
-`go test ./internal/domain/... && ! go list -deps ./internal/domain | grep -E 'net/http|chi|mongo|adapters'`.
+Tarea J-02 de trip-forge-crud: Contrato OpenAPI del CRUD. Lee en el repo de referencia (../trip-forge-referencia, commit 2cbae04) lo que indica la tarea: api/rutas-crud.openapi.yaml, /health. Reescríbelo en `api/rutas-crud.openapi.yaml` respetando domain <- app <- adapters (los puertos los declara app). No copies archivos enteros: antes de escribir cada función explícame qué hace, y escribe primero las pruebas. (1) Copia el archivo tal cual desde el repo de referencia. (2) Léelo completo y anota en el PR la lista de operaciones, sus códigos de respuesta y el formato de error `{codigo, mensaje, detalle}`. (3) No cambies rutas, campos ni códigos: los otros grupos dependen de él. Haz un commit por paso verificable, con tiempo real entre commits, mensajes en inglés con prefijo (feat, fix, refactor, docs, ci, test) y SIN Co-Authored-By ni 'Generated with'. Verifica con: npx --yes @apidevtools/swagger-cli@4.0.4 validate api/rutas-crud.openapi.yaml.
 ```
 
-J-03:
+**J-03**
 ```text
-Tarea J-03. Crea internal/app con puertos.go (AlmacenRutas, movida desde internal/httpapi/rutas.go, y GeneradorTrazado
-en lugar de clients.GeneradorVial) y casos de uso PublicarRuta, ObtenerRuta, ListarRutas, EditarRuta, CerrarRuta y
-AjustarCupos, sacando la lógica de los handlers de internal/httpapi/rutas.go. Define ErrTrazadoNoDisponible en app. Una
-struct pequeña con almacen, generador y ahora. Pruebas con un almacén en memoria, sin red. app solo importa domain.
-Verifica con `go test -race ./internal/app/...`. Un commit por caso de uso.
+Tarea J-03 de trip-forge-crud: internal/domain: tipos y validaciones de rutas. Lee en el repo de referencia (../trip-forge-referencia, commit 2cbae04) lo que indica la tarea: internal/rutas/ruta.go:12-74, Estado, internal/rutas/errores.go:5-39, ErrNoEncontrada, internal/rutas/creacion.go:14-139, CrearRuta, internal/rutas/actualizacion.go:8-84, ActualizarRuta, internal/rutas/cierre.go:6, ValidarCierre, creacion_test.go, actualizacion_test.go. Reescríbelo en `internal/domain/` (ruta.go, errores.go, creacion.go, actualizacion.go, cierre.go, cupos.go, listado.go) y sus pruebas respetando domain <- app <- adapters (los puertos los declara app). No copies archivos enteros: antes de escribir cada función explícame qué hace, y escribe primero las pruebas. (1) Porta primero las pruebas y luego el código que las hace pasar. (2) Reglas de publicación, en este orden, cada una devuelve `ErrorValidacion{campo, motivo}`: conductorId no vacío; origen y destino con nombre y `Point` válido; salida posterior a ahora; cuposTotales de 1 a 6; precioTotal mayor o igual a 0; trazado `LineString` con al menos 2 posiciones válidas. (3) Una coordenada válida son dos números `[longitud, latitud]`, sin NaN ni infinito, longitud en [-180, 180] y latitud en [-90, 90]. (4) `Nueva` recorta el conductor, pasa la salida a UTC, pone disponibles igual a totales y estado abierta, y genera el id `ruta-` más 16 hex de `crypto/rand`. (5) Cierre: con ocupados mayor que 0 da `ErrReservasActivas`; cerrar una ruta ya cerrada no falla. (6) Delta de cupos: 0 o valor absoluto mayor que 6 es inválido. Haz un commit por paso verificable, con tiempo real entre commits, mensajes en inglés con prefijo (feat, fix, refactor, docs, ci, test) y SIN Co-Authored-By ni 'Generated with'. Verifica con: go test -race ./internal/domain/....
 ```
 
-J-04:
+**J-04**
 ```text
-Tarea J-04. Mueve internal/mongorutas a internal/adapters/mongo (package mongorutas) y apúntalo a domain. Agrega en
-cmd/rutas-crud/main.go la aserción `var _ app.AlmacenRutas = (*mongorutas.Repositorio)(nil)`. Escribe
-internal/adapters/mongo/cupos_test.go: se omite sin MONGODB_TEST_URI; con ruta de 1 cupo, dos goroutines llaman
-AjustarCupos(id, -1) y exactamente una falla con domain.ErrSinCupos; el documento queda en 0 cupos y estado llena. Otra
-prueba: existe el índice trazado_2dsphere. Verifica con `MONGODB_TEST_URI=mongodb://127.0.0.1:27017 go test -race -count=20 ./internal/adapters/mongo/...`.
+Tarea J-04 de trip-forge-crud: internal/app: casos de uso y puertos. Lee en el repo de referencia (../trip-forge-referencia, commit 2cbae04) lo que indica la tarea: internal/httpapi/rutas.go:16, AlmacenRutas, internal/clients/vial.go:23, GeneradorVial, internal/httpapi/rutas.go:100-240, crearRuta. Reescríbelo en `internal/app/puertos.go`; `internal/app/rutas.go` con los casos de uso; pruebas con almacén y generador en memoria respetando domain <- app <- adapters (los puertos los declara app). No copies archivos enteros: antes de escribir cada función explícame qué hace, y escribe primero las pruebas. (1) Declara los puertos `AlmacenRutas` y `GeneradorTrazado` en `puertos.go`. (2) Casos de uso: `PublicarRuta` (valida, si piden generar trazado lo pide al puerto, guarda), `ObtenerRuta`, `ListarRutas`, `EditarRuta` (solo el dueño, `ValidarContra`), `CerrarRuta` (`ValidarCierre`), `AjustarCupos` (`ValidarDelta`). (3) Cada caso de uso se prueba con dobles en memoria, sin HTTP ni Mongo. Haz un commit por paso verificable, con tiempo real entre commits, mensajes en inglés con prefijo (feat, fix, refactor, docs, ci, test) y SIN Co-Authored-By ni 'Generated with'. Verifica con: go test -race ./internal/app/....
 ```
 
-J-05:
+**J-05**
 ```text
-Tarea J-05. Mueve internal/httpapi (rutas, solicitudes, errores, identidad, cors, middleware, server y sus tests, NO
-trazados.go ni mid*) a internal/adapters/http conservando package httpapi. Los handlers llaman a los casos de uso de
-internal/app, no al almacén. errores.go traduce domain.Err* y app.ErrTrazadoNoDisponible a {codigo,mensaje,detalle} con
-los mismos códigos y estados de hoy. Crea internal/config/config.go con las variables de entorno y úsalo desde main.
-Ajusta los imports de test/integration. Verifica con go test -race ./internal/adapters/http/... y la suite de
-test/integration con MONGODB_TEST_URI.
+Tarea J-05 de trip-forge-crud: adapters/mongo: índice 2dsphere y ajuste atómico de cupos. Lee en el repo de referencia (../trip-forge-referencia, commit 2cbae04) lo que indica la tarea: internal/mongorutas/repositorio.go:23-451, AsegurarIndices, internal/mongorutas/repositorio_test.go, test/integration/cupos_test.go, t.Skip. Reescríbelo en `internal/adapters/mongo/repositorio.go` y sus pruebas; `internal/adapters/mongo/cupos_integracion_test.go` respetando domain <- app <- adapters (los puertos los declara app). No copies archivos enteros: antes de escribir cada función explícame qué hace, y escribe primero las pruebas. (1) Implementa `AlmacenRutas` con `mongo-driver/v2` v2.10.1. (2) Índices (un solo `CreateMany`): `{trazado: "2dsphere"}` llamado `trazado_2dsphere`, `{salida: 1}` y `{conductorId: 1}`. (3) Descuento (`delta < 0`): `FindOneAndUpdate` con filtro `{_id, estado: "abierta", cuposDisponibles: {$gte: -delta}}` y actualización por pipeline `$set cuposDisponibles = $subtract[$cuposDisponibles, -delta]`. (4) Devolución (`delta > 0`): filtro con estado abierta o llena y `$expr` de que disponibles más delta no pase de totales. (5) En ambos casos el mismo `$set` cambia el estado con `$cond`: si los nuevos cupos son 0, `llena`; si no, `abierta`. (6) Si no hay documento, relee la ruta y clasifica: no existe es `ErrNoEncontrada`; descuento sin cupos o ruta no abierta es `ErrSinCupos`; devolución a una ruta cerrada es `ErrRutaCerrada`; pasarse de totales es `ErrCuposExcedidos`. Hasta 3 intentos. (7) Cierre: `UpdateOne` con filtro del dueño, estado distinto de cerrada y `$expr` de disponibles igual a totales; si no coincide, relee y devuelve `ErrNoAutorizado` o `ErrReservasActivas`. (8) Prueba con Mongo real: dos peticiones simultáneas por el último cupo dan exactamente un éxito y un `ErrSinCupos`. Haz un commit por paso verificable, con tiempo real entre commits, mensajes en inglés con prefijo (feat, fix, refactor, docs, ci, test) y SIN Co-Authored-By ni 'Generated with'. Verifica con: MONGODB_TEST_URI=mongodb://127.0.0.1:27017 go test -race ./internal/adapters/mongo/....
 ```
 
-J-06:
+**J-06**
 ```text
-Tarea J-06. Mueve ClienteGeneradorMID de internal/clients/vial.go a internal/adapters/mid/cliente.go con su prueba,
-usando domain.Punto y domain.Trazado, y agrega `var _ app.GeneradorTrazado = (*ClienteGeneradorMID)(nil)`. Copia de
-clientes.go solo lo necesario (X-Request-Id, plazo, cierre del cuerpo) y borra internal/clients. Deja cmd/rutas-crud/main.go
-componiendo config, mongo, mid, app y http en menos de ~60 líneas. Verifica con
-`go test -race ./internal/adapters/mid/... && test ! -d internal/clients && go build ./cmd/rutas-crud`.
+Tarea J-06 de trip-forge-crud: adapters/http: handlers, errores, cabecera del gateway y /health. Lee en el repo de referencia (../trip-forge-referencia, commit 2cbae04) lo que indica la tarea: internal/httpapi/rutas.go:27-240, RouterRutas, internal/httpapi/solicitudes.go:17-254, leerFiltroListado, internal/httpapi/errores.go:26-129, {codigo, mensaje, detalle}, internal/httpapi/identidad.go:15-65, X-Usuario-Id, internal/httpapi/cors.go:32-112, middleware.go:19-120, rutas_test.go, cors_test.go. Reescríbelo en `internal/adapters/http/` (router, handlers, solicitudes, errores, identidad, cors, middleware); `internal/config/config.go` completo respetando domain <- app <- adapters (los puertos los declara app). No copies archivos enteros: antes de escribir cada función explícame qué hace, y escribe primero las pruebas. (1) Router chi con `GET /health`, `GET|POST /rutas`, `GET|PUT|DELETE /rutas/{id}` y `PATCH /rutas/{id}/cupos`. (2) Errores: `solicitud_invalida` 400 con `{campo, motivo}`, `no_encontrada` 404, `sin_cupos`, `cupos_excedidos`, `ruta_cerrada`, `reservas_activas` 409, `no_autorizado` 403, `ruta_vial_no_encontrada` 422, `dependencia_no_disponible` 503, `error_interno` 500. (3) Identidad: con GATEWAY_SECRET definido, todo menos `/health` y el preflight exige `X-Cluster-Secret` (401 si falta o no coincide). POST exige `X-Usuario-Id`, y si viene debe coincidir con el `conductorId` del cuerpo. PUT y DELETE siempre exigen `X-Usuario-Id`. (4) CORS desde CORS_ORIGINS (nunca `*`); valor por defecto `http://127.0.0.1:8090,http://localhost:8090`. (5) Porta primero las pruebas HTTP con `httptest` y dobles de los casos de uso. Haz un commit por paso verificable, con tiempo real entre commits, mensajes en inglés con prefijo (feat, fix, refactor, docs, ci, test) y SIN Co-Authored-By ni 'Generated with'. Verifica con: go test -race ./internal/adapters/http/....
 ```
 
-J-07:
+**J-07**
 ```text
-Tarea J-07. Actualiza cmd/seed (main.go, sembrar.go, semilla.go y tests) para usar internal/domain e
-internal/adapters/mongo. No cambies los ids ruta-0001 a ruta-0015 ni los conductores: están acordados con el clúster.
-Asegura con semilla_test.go que son exactamente 15 rutas válidas. Agrega una prueba de la guarda SEED_FORCE (commit
-`test: cover SEED_FORCE guard`) que fije lo que hace hoy sembrar.go. Verifica con `go test ./cmd/seed/...` y corriendo
-`go run ./cmd/seed` dos veces contra Mongo local: deben quedar 15 rutas, no 30.
+Tarea J-07 de trip-forge-crud: adapters/mid: cliente de /interno/trazados detrás del puerto GeneradorTrazado. Lee en el repo de referencia (../trip-forge-referencia, commit 2cbae04) lo que indica la tarea: internal/clients/vial.go:160-206, ClienteGeneradorMID, internal/clients/clientes.go:56-188, internal/clients/vial_test.go. Reescríbelo en `internal/adapters/mid/generador.go` y su prueba respetando domain <- app <- adapters (los puertos los declara app). No copies archivos enteros: antes de escribir cada función explícame qué hace, y escribe primero las pruebas. (1) Implementa el puerto `GeneradorTrazado`: POST `{MID_URL}/interno/trazados` con `{origen, destino}`. (2) 422 es `ErrSinRutaVial`; cualquier otro estado distinto de 200 es dependencia no disponible; valida el trazado recibido con el dominio. (3) Plazo MID_TIMEOUT_MS y reenvío de `X-Cluster-Secret` y `X-Request-Id`. Haz un commit por paso verificable, con tiempo real entre commits, mensajes en inglés con prefijo (feat, fix, refactor, docs, ci, test) y SIN Co-Authored-By ni 'Generated with'. Verifica con: go test -race ./internal/adapters/mid/....
 ```
 
-J-08:
+**J-08**
 ```text
-Tarea J-08. En api/rutas-crud.openapi.yaml agrega el esquema OAuth2 clientCredentials junto al clusterSecret existente,
-aplica security por operación con alcances (propuesta: rutas:leer en GET, rutas:escribir en POST/PUT/DELETE y en
-PATCH /rutas/{id}/cupos; no inventes otros alcances) y completa las responses 401 y 403 que falten, con el mismo cuerpo
-{codigo,mensaje,detalle} que usa errores.go (no_autorizado es 403). Aclara en la descripción que el token lo valida el
-gateway. Verifica con `npx --yes @apidevtools/swagger-cli@4.0.4 validate api/rutas-crud.openapi.yaml`.
+Tarea J-08 de trip-forge-crud: cmd/seed: 15 rutas de demostración. Lee en el repo de referencia (../trip-forge-referencia, commit 2cbae04) lo que indica la tarea: cmd/seed/main.go, "1", cmd/seed/sembrar.go:26, sembrar, cmd/seed/semilla.go:33, construirSemilla, sembrar_test.go, semilla_test.go. Reescríbelo en `cmd/seed/` y sus pruebas respetando domain <- app <- adapters (los puertos los declara app). No copies archivos enteros: antes de escribir cada función explícame qué hace, y escribe primero las pruebas. (1) Porta el comando usando el adaptador Mongo y el puerto del almacén. (2) Un segundo arranque no pisa una ruta que cambió, salvo con `SEED_FORCE=1`. (3) Al final imprime el `curl` de demostración contra MID_URL. (4) Los ids definitivos se acuerdan con los grupos B y C (tarea K-09). Haz un commit por paso verificable, con tiempo real entre commits, mensajes en inglés con prefijo (feat, fix, refactor, docs, ci, test) y SIN Co-Authored-By ni 'Generated with'. Verifica con: MONGODB_TEST_URI=mongodb://127.0.0.1:27017 go test ./cmd/seed/....
 ```
 
-J-09:
+**J-09**
 ```text
-Tarea J-09. Crea internal/arquitectura_test.go: usando go list -deps o go/build, falla si domain importa adapters,
-net/http, go-chi/chi o mongo-driver, o si app importa adapters. Prueba que detecta una violación inyectada. Crea un
-Dockerfile multi-etapa que compile ./cmd/rutas-crud. Esta tarea está bloqueada por K-06: el Dockerfile y el workflow salen
-de la plantilla que Kevin publica en trip-forge-infra (docs/plantilla-ci/); si no existe todavía, haz solo el test de
-arquitectura y dímelo. Reemplaza .github/workflows/go.yml por esa plantilla (jobs verify, image, publish), ajustando la
-ruta a api/rutas-crud.openapi.yaml. Verifica con `go test -count=1 -run Arquitectura ./internal/ && docker build -t trip-forge-crud .`.
+Tarea J-09 de trip-forge-crud: OpenAPI del CRUD: OAuth2 clientCredentials y alcances por operación. Lee en el repo de referencia (../trip-forge-referencia, commit 2cbae04) lo que indica la tarea: api/rutas-crud.openapi.yaml:451. Reescríbelo en `api/rutas-crud.openapi.yaml` respetando domain <- app <- adapters (los puertos los declara app). No copies archivos enteros: antes de escribir cada función explícame qué hace, y escribe primero las pruebas. (1) Esquema `clientCredentials` con `rutas:leer` (GET) y `rutas:escribir` (POST, PUT, DELETE y el PATCH de cupos que usa Reservas). (2) Declara 401 y 403 con el formato `{codigo, mensaje, detalle}`. (3) Aclara que el token lo valida el gateway. No inventes otros alcances: los del enunciado son `rutas:leer`, `rutas:escribir`, `perfiles:leer` y `reservas:leer`. Haz un commit por paso verificable, con tiempo real entre commits, mensajes en inglés con prefijo (feat, fix, refactor, docs, ci, test) y SIN Co-Authored-By ni 'Generated with'. Verifica con: npx --yes @apidevtools/swagger-cli@4.0.4 validate api/rutas-crud.openapi.yaml.
 ```
 
-J-10:
+**J-10**
 ```text
-Tarea J-10. Completa README.md (máximo ~60 líneas) sobre el primer commit de Kevin: qué es, cómo ejecutar y probar,
-tabla de variables de entorno (HTTP_ADDR, MONGODB_URI, MONGODB_DB, MID_URL, MID_TIMEOUT_MS, GATEWAY_SECRET,
-CORS_ORIGINS, MONGODB_TEST_URI), endpoints, mantenedor, enlace a trip-forge-infra, y la nota de que identidad, CORS y el
-JSON de error están duplicados a propósito. Cada variable debe existir en el código y cada comando debe funcionar tal
-cual. Tres commits: comandos, variables, endpoints y enlaces.
+Tarea J-10 de trip-forge-crud: Test de arquitectura, Dockerfile, CI por PR y README. Lee en el repo de referencia (../trip-forge-referencia, commit 2cbae04) lo que indica la tarea: trip-forge-infra/docs/plantilla-ci/. Reescríbelo en `internal/arquitectura_test.go`; `Dockerfile`; `.github/workflows/ci.yml`; `README.md` respetando domain <- app <- adapters (los puertos los declara app). No copies archivos enteros: antes de escribir cada función explícame qué hace, y escribe primero las pruebas. (1) `internal/arquitectura_test.go`: recorre los paquetes con `go list -deps` o `go/build` y falla si `domain` importa `adapters`, `net/http`, `chi` o `mongo-driver`, o si `app` importa `adapters`. Pruébalo una vez rompiendo la regla a propósito. (2) Dockerfile multi-stage (distroless, usuario nonroot, `HTTP_ADDR=:8080`) y workflow por pull request adoptando la plantilla de Kevin. Esta parte espera a K-05. (3) Ajusta el README a lo real (endpoints, variables, comandos). Haz un commit por paso verificable, con tiempo real entre commits, mensajes en inglés con prefijo (feat, fix, refactor, docs, ci, test) y SIN Co-Authored-By ni 'Generated with'. Verifica con: go test ./internal/... && docker build -t crud ..
 ```
 
-## 7. Lista de defensa
+## 8. Lista de defensa
 
-Qué debes poder explicar en vivo, con el archivo donde mirarlo. Las rutas son las del repo nuevo; entre paréntesis,
-donde viven hoy.
+Responde en voz alta antes de mirar el archivo. Si te falta el mecanismo, abre la fuente.
 
-- **Por qué dos peticiones por el último cupo dan exactamente un 200 y un 409.** `ajuste()` en
-  `internal/adapters/mongo/repositorio.go` (hoy `internal/mongorutas/repositorio.go`) arma una sola escritura
-  condicional: el filtro exige `estado == abierta` y `cuposDisponibles >= requeridos`, y el pipeline `$set` resta el
-  cupo y recalcula el estado (`llena` en 0) en la misma operación. Mongo serializa las escrituras sobre un documento:
-  la primera cumple el filtro; la segunda ya no lo cumple, `FindOneAndUpdate` devuelve `ErrNoDocuments`, se relee y
-  `conflictoDeAjuste` devuelve `ErrSinCupos`, que el HTTP traduce a 409 `sin_cupos`. Leer y luego escribir dejaría
-  pasar a las dos. Prueba en HTTP: `TestDosSolicitudesPorElUltimoCupo` en `test/integration/cupos_test.go`.
-- **Por qué hay reintentos acotados (3) en `AjustarCupos`.** Entre el fallo y la relectura otra operación pudo liberar
-  un cupo; reintentar evita reportar un conflicto que ya no existe, y el límite evita quedarse esperando.
-- **Validaciones de R-HU1.** `internal/domain/creacion.go` (hoy `internal/rutas/creacion.go`):
-  `ValidarSinTrazado` rechaza conductor vacío, lugares sin nombre o con `type` distinto de `"Point"`, salida cero o no
-  futura (`!c.Salida.After(ahora)`), `cuposTotales` fuera de 1 a 6 y `precioTotal` negativo; `validarTrazado` exige
-  `LineString` con al menos 2 posiciones, y `validarCoordenadas` rangos de longitud y latitud. Todo devuelve un
-  `*ErrorValidacion` con el campo, y el HTTP lo vuelve 400.
-- **Regla de cierre de R-HU3.** `cierreDeRuta()` en `repositorio.go` exige propiedad, ruta no cerrada y
-  `cuposDisponibles == cuposTotales` (cero reservas) en la misma escritura; `ValidarCierre` en
-  `internal/domain/cierre.go` es la misma regla en el dominio. Si hay reservas, 409 `reservas_activas`.
-- **Por qué editar no puede bajar `cuposTotales` por debajo de lo comprometido.** `actualizacionDeRuta()` calcula
-  comprometidos con el documento guardado (`cuposTotales - cuposDisponibles`) y no con lo que dice el cliente; el
-  filtro `$expr` lo impide dentro de la escritura.
-- **Por qué 403 antes que 404 o 409 en cerrar y editar.** `conflictoDeCierre` y `conflictoDeActualizacion`
-  comprueban primero la propiedad, para no revelar el estado de una ruta ajena.
-- **Para qué sirve el índice 2dsphere.** `AsegurarIndices()` crea `trazado_2dsphere` sobre el GeoJSON del trazado:
-  habilita consultas espaciales (`$geoIntersects`, `$near`) y hace que Mongo rechace geometrías inválidas al insertar.
-  Hoy el filtro de 800 m y el orden origen-destino los calcula el MID en Go, así que el índice deja lista la consulta
-  espacial; di esto con honestidad. También existen `salida_1` (listado por ventana) y `conductorId_1`.
-- **Arquitectura.** Por qué los puertos están en `internal/app` y no en el adaptador (el dominio y la aplicación no
-  dependen de cómo se persiste ni de cómo llega la petición), y cómo `internal/arquitectura_test.go` lo hace cumplir
-  en CI. Muestra `cmd/rutas-crud/main.go` como el único lugar donde se unen las piezas.
-- **Por qué `identidad`, CORS y el JSON de error se duplican con el MID** en lugar de un módulo compartido: el
-  enunciado pide despliegue independiente y separar dependencias es el objetivo; se documenta en el README.
-- **Tu aporte visible.** Los commits originales (R-HU1 publicar, R-HU2 cupos atómicos, R-HU3 editar y cerrar) más
-  J-01 a J-10; `git shortlog -sn` y la lista de PRs de `Jhojan98` en `trip-forge-crud` lo muestran.
-
-Prepárate para que el profesor ejecute una de estas cosas en vivo: levantar Mongo y el CRUD, publicar una ruta con
-`cuposTotales: 7` y ver el 400, y lanzar dos `PATCH` simultáneos con `delta: -1` sobre una ruta de 1 cupo.
+- **¿Por qué dos peticiones por el último cupo dan exactamente un 200 y un 409?**
+  `internal/mongorutas/repositorio.go` `ajuste()` :398 (referencia). El descuento es un `FindOneAndUpdate` cuyo filtro exige estado abierta y cupos suficientes; Mongo aplica la escritura de un documento de forma atómica, así que la segunda ya no coincide. Después se relee la ruta para elegir el error correcto.
+- **¿Cómo se valida publicar una ruta (R-HU1) y en qué orden?**
+  `internal/rutas/creacion.go:26` `Validar` (referencia) y su versión en `internal/domain`.
+- **¿Para qué sirve el índice 2dsphere si ninguna consulta del CRUD lo usa hoy?**
+  Se declara en `AsegurarIndices` :62; es honesto decir que hoy no lo usa ninguna consulta y que sirve a una preselección geográfica futura.
+- **¿Cómo se cierra una ruta sin dejar pasajeros colgados (R-HU3)?**
+  `cierreDeRuta` :357: el filtro exige disponibles igual a totales; si hay reservas, `ErrReservasActivas` (409).
+- **¿Por qué `domain` no puede importar Mongo ni `net/http`?**
+  `internal/arquitectura_test.go`: la regla hexagonal en CI.
+- **¿Cómo se protege el CRUD frente a llamadas que no vienen del gateway?**
+  `identidad.go:43` `secretoGateway`: comparación en tiempo constante de `X-Cluster-Secret`.
