@@ -9,14 +9,23 @@ Las reglas de cupos se aplican en una sola escritura condicional y la geometría
 
 ## Arranque local
 
-Necesitas Go 1.27.x, Docker y, si usas el IDE, GoLand. Desde la raíz:
+Necesitas Go 1.27.x y Docker. Tienes dos formas de levantar el entorno:
+
+**Todo en Docker** (recomendado para la demo: un solo comando levanta MongoDB, el CRUD, el MID y el visor):
+
+```bash
+docker compose up -d --wait
+docker compose --profile herramientas run --rm seed   # carga las 15 rutas semilla
+```
+
+Cada servicio Go corre con `go run` sobre el código montado desde el host, así que un cambio se aplica al reiniciar el servicio (`docker compose restart rutas-mid`). MongoDB escucha en `127.0.0.1:27017` y conserva los datos en un volumen local; para cambiar el puerto, copia `.env.example` a `.env` y ajusta `MONGO_PORT` antes de iniciar Compose. `docker compose stop` lo detiene todo. Las URLs entre contenedores (`mongo`, `rutas-crud`, `rutas-mid`) ya están configuradas; `REPUTACION_URL` apunta por defecto a `host.docker.internal:8083` para alcanzar un grupo B levantado en el host — cámbiala en `.env` si usas el gateway del clúster.
+
+**Solo Mongo en Docker** (desarrollo con hot reload manual):
 
 ```bash
 go mod download
-docker compose up -d --wait
+docker compose up -d mongo --wait
 ```
-
-MongoDB escucha en `127.0.0.1:27017` y conserva los datos en un volumen local. Para cambiar el puerto, copia `.env.example` a `.env` y ajusta `MONGO_PORT` antes de iniciar Compose. `docker compose stop` lo detiene.
 
 Abre la carpeta que contiene `go.mod` en GoLand y selecciona el SDK en *Settings → Go → GOROOT*. En el selector de ejecución están **rutas-crud**, **rutas-mid**, **seed**, **docs** y **Pruebas**. Desde una terminal:
 
@@ -130,10 +139,10 @@ El panel y la búsqueda necesitan que el CRUD esté arriba y que `REPUTACION_URL
 
 ## Documentación OpenAPI ejecutable
 
-El visor sirve los dos contratos con Swagger UI y permite ejecutar sus operaciones desde el navegador. Arranca MongoDB y cada servicio en terminales separadas:
+El visor sirve los dos contratos con Swagger UI y permite ejecutar sus operaciones desde el navegador. Con el arranque completo en Docker ya queda disponible; si solo levantaste Mongo, arranca cada proceso en terminales separadas:
 
 ```bash
-docker compose up -d --wait
+docker compose up -d mongo --wait   # o: docker compose up -d --wait
 go run ./cmd/rutas-crud
 go run ./cmd/rutas-mid
 go run ./cmd/docs
