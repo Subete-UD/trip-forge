@@ -95,7 +95,7 @@ En `docs/guias/scripts/` del repo viejo:
 
 - `crear-repos.sh`, `proteger-repo.sh` (con `ADMIN_BYPASS=1`) y `restaurar-issues.py`: se usaron para crear los repos.
 - `tareas.py`, `generar_guias.py` y `aplicar_tareas.py`: generan estas guías y las issues desde una sola fuente.
-- `dividir-repos.sh` y `quitar-devin.sh` **ya no se usan**: describían la división del historial, que se descartó.
+- La división del historial por rutas se descartó: los repos nuevos arrancan con un solo commit y el script se quitó.
 
 Usa el token de `kevintovar01` solo dentro de cada comando (`GH_TOKEN=$(gh auth token -u kevintovar01) gh ...`),
 nunca exportado en la sesión del agente.
