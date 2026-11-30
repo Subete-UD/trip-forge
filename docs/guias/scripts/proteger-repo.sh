@@ -2,6 +2,7 @@
 # Etiquetas del tablero y proteccion de main para un repo del grupo A.
 # Uso: ./proteger-repo.sh trip-forge-crud [check-requerido ...]
 # Corre esto DESPUES del primer push a main: la proteccion exige PR y bloquea el push directo.
+# Con ADMIN_BYPASS=1 los admins pueden fusionar sin esperar la aprobacion (enforce_admins=false).
 # Los checks requeridos se pasan como argumentos cuando sus workflows ya corrieron una vez
 # (por ejemplo: tarea verify image). Sin argumentos no se exige ninguno.
 set -euo pipefail
@@ -25,6 +26,8 @@ etiqueta gobernanza d4c5f9 "Ramas, revisiones y reglas del repositorio"
 etiqueta core       ededed "Lógica del servicio"
 etiqueta arquitectura 7057ff "Reorganización hexagonal"
 
+ENFORCE=true; [ "${ADMIN_BYPASS:-0}" = 1 ] && ENFORCE=false
+
 if [ "$#" -gt 0 ]; then
   checks=$(printf '"%s",' "$@"); checks="[${checks%,}]"
   estado="{\"strict\": false, \"contexts\": $checks}"
@@ -35,7 +38,7 @@ fi
 gh api -X PUT "repos/$ORG/$REPO/branches/main/protection" --input - >/dev/null <<EOF
 {
   "required_status_checks": $estado,
-  "enforce_admins": true,
+  "enforce_admins": $ENFORCE,
   "required_pull_request_reviews": {
     "required_approving_review_count": 1,
     "dismiss_stale_reviews": true,
@@ -47,4 +50,4 @@ gh api -X PUT "repos/$ORG/$REPO/branches/main/protection" --input - >/dev/null <
   "allow_deletions": false
 }
 EOF
-echo "$REPO: etiquetas listas y main protegida (PR + 1 aprobación, admins incluidos)"
+echo "$REPO: etiquetas listas y main protegida (PR + 1 aprobación, admins enforced=$ENFORCE)"
