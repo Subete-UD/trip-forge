@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"math"
 	"os"
@@ -27,6 +28,7 @@ func ejecutar() error {
 	defer detener()
 
 	secreto := strings.TrimSpace(os.Getenv("GATEWAY_SECRET"))
+	plazoToken := milisegundos("TOKEN_TIMEOUT_MS", 3000)
 
 	clienteRutas, err := clients.NuevoClienteRutas(
 		variable("RUTAS_CRUD_URL", "http://127.0.0.1:8081"),
@@ -46,6 +48,20 @@ func ejecutar() error {
 	if err != nil {
 		return err
 	}
+
+	// Si el servicio tiene client_id y client_secret, obtiene y renueva su
+	// token en el gateway; si no, conserva el token estático de desarrollo.
+	gatewayURL := variable("GATEWAY_URL", "")
+	proveedorRutas, err := proveedorToken(gatewayURL, "RUTAS_CLIENT_ID", "RUTAS_CLIENT_SECRET", plazoToken)
+	if err != nil {
+		return err
+	}
+	clienteRutas.UsarProveedorToken(proveedorRutas)
+	proveedorReputacion, err := proveedorToken(gatewayURL, "REPUTACION_CLIENT_ID", "REPUTACION_CLIENT_SECRET", plazoToken)
+	if err != nil {
+		return err
+	}
+	clienteReputacion.UsarProveedorToken(proveedorReputacion)
 
 	servicio, err := mid.NuevoServicio(clienteRutas, clienteReputacion, mid.Opciones{
 		RadioM:       numeroPositivo("RADIO_M", mid.RadioDefectoM),
@@ -89,6 +105,24 @@ func numeroPositivo(nombre string, defecto float64) float64 {
 		return defecto
 	}
 	return valor
+}
+
+// proveedorToken construye el cliente de credenciales solo cuando el servicio
+// tiene client_id y client_secret configurados. Exigir la pareja completa
+// evita un arranque silenciosamente sin autenticación.
+func proveedorToken(gatewayURL, idEnv, secretEnv string, plazo time.Duration) (*clients.ProveedorToken, error) {
+	clientID := strings.TrimSpace(os.Getenv(idEnv))
+	clientSecret := strings.TrimSpace(os.Getenv(secretEnv))
+	if clientID == "" && clientSecret == "" {
+		return nil, nil
+	}
+	if clientID == "" || clientSecret == "" {
+		return nil, fmt.Errorf("rutas-mid: %s y %s deben definirse juntos", idEnv, secretEnv)
+	}
+	if gatewayURL == "" {
+		return nil, fmt.Errorf("rutas-mid: falta GATEWAY_URL para pedir tokens con %s", idEnv)
+	}
+	return clients.NuevoProveedorToken(gatewayURL, clientID, clientSecret, plazo)
 }
 
 func enteroPositivo(nombre string, defecto int) int {

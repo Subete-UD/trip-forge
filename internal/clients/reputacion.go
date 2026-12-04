@@ -36,6 +36,13 @@ func NuevoClienteReputacion(baseURL string, plazo time.Duration, secreto, token 
 	return &ClienteReputacion{base: base}, nil
 }
 
+// UsarProveedorToken hace que el cliente obtenga y renueve el token en el
+// gateway con Client Credentials en lugar del token estático. Un proveedor
+// nulo no cambia nada.
+func (c *ClienteReputacion) UsarProveedorToken(proveedor *ProveedorToken) {
+	c.base.usarProveedorToken(proveedor)
+}
+
 // respuestaPuntaje usa punteros para distinguir un campo ausente de un cero
 // legítimo: puntaje 0 e insignia vacía no son respuestas válidas.
 type respuestaPuntaje struct {

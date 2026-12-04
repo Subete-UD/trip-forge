@@ -63,6 +63,10 @@ Los procesos Go no cargan `.env` automáticamente: exporta las variables en la t
 | `GATEWAY_SECRET` | ambos | vacío | Si se define, exige `X-Cluster-Secret` en toda petición distinta de `/health` y del preflight CORS. En despliegue debe definirse. |
 | `RUTAS_TOKEN` | MID | vacío | Token de servicio que se envía al CRUD como `Authorization: Bearer`. |
 | `REPUTACION_TOKEN` | MID | vacío | Token de servicio que se envía a reputación como `Authorization: Bearer`. |
+| `GATEWAY_URL` | MID | vacío | URL base del gateway; con credenciales, el MID pide tokens en `{GATEWAY_URL}/token`. |
+| `RUTAS_CLIENT_ID`, `RUTAS_CLIENT_SECRET` | MID | vacío | Credenciales Client Credentials del MID ante el CRUD; se definen juntas o no se usan. |
+| `REPUTACION_CLIENT_ID`, `REPUTACION_CLIENT_SECRET` | MID | vacío | Credenciales Client Credentials del MID ante Pasajeros y reputación; se definen juntas o no se usan. |
+| `TOKEN_TIMEOUT_MS` | MID | `3000` | Plazo de cada petición al endpoint de token. |
 | `SEED_FORCE` | seed | vacío | Permite reemplazar rutas semilla con cupos comprometidos; úsalo solo sin reservas activas. |
 | `MID_URL` | seed | `http://127.0.0.1:8082` | URL que imprime en la consulta de demostración. |
 | `CORS_ORIGINS` | ambos | visor local en `8090` | Orígenes exactos autorizados; el comodín `*` no se acepta. |
@@ -112,6 +116,10 @@ Los cupos se ajustan con `PATCH` y `{"delta": -1}`. El cambio de disponibilidad 
 `PUT` y `DELETE` exigen la cabecera `X-Usuario-Id` y comprueban que coincida con el `conductorId`. `POST` la acepta de forma opcional mientras no exista el gateway; si llega, también debe coincidir. Cuando `GATEWAY_SECRET` está definida, `POST` exige la identidad y ya no se toma `conductorId` como sustituto. `GET /rutas`, `GET /rutas/{id}` y `PATCH /rutas/{id}/cupos` no usan identidad de usuario: el gateway debe aplicar `rutas:leer` y `rutas:escribir` a los consumidores entre servicios.
 
 Si `GATEWAY_SECRET` está definida, ambos procesos rechazan con 401 cualquier petición distinta de `/health` y del preflight CORS que no traiga `X-Cluster-Secret` correcta. En despliegue debe definirse; sin ella la comprobación queda desactivada solo para desarrollo local. El MID envía `RUTAS_TOKEN` y `REPUTACION_TOKEN` como `Authorization: Bearer` cuando están configurados, para que el gateway aplique `rutas:leer` y `perfiles:leer`. Los nombres de las cabeceras y los scopes son provisionales y deben confirmarse con el líder del gateway.
+
+### Tokens con Client Credentials
+
+Si un servicio define su par `*_CLIENT_ID`/`*_CLIENT_SECRET` junto con `GATEWAY_URL`, el MID obtiene su JWT en `{GATEWAY_URL}/token` (`grant_type=client_credentials`, ruta provisional pendiente del líder), lo cachea hasta poco antes de su vencimiento y lo renueva solo. Ante un 401 de la dependencia renueva el token y reintenta **una sola vez** dentro del mismo plazo; si el reintento también falla responde 503 `dependencia_no_disponible`. Un 403 se reporta como `ErrPermisoDenegado` sin reintento: es un problema de alcances, no de disponibilidad. Sin credenciales configuradas se conservan los tokens estáticos `RUTAS_TOKEN`/`REPUTACION_TOKEN` para desarrollo local.
 
 ## API MID de rutas
 
@@ -185,7 +193,7 @@ El MID usa [openrouteservice Directions GeoJSON](https://giscience.github.io/ope
 
 ## Acuerdos pendientes con el clúster
 
-- **Gateway:** nombres definitivos de `X-Usuario-Id` y `X-Cluster-Secret`, emisión de tokens y scopes `rutas:leer`, `rutas:escribir` y `perfiles:leer`. Hoy la identidad y el secreto son provisionales, la comprobación del secreto está desactivada si `GATEWAY_SECRET` queda vacía y los tokens de servicio son opcionales.
+- **Gateway:** nombres definitivos de `X-Usuario-Id` y `X-Cluster-Secret`, la ruta del endpoint de token (`{GATEWAY_URL}/token` es provisional) y la emisión de tokens y scopes `rutas:leer`, `rutas:escribir` y `perfiles:leer`. Hoy la identidad y el secreto son provisionales, la comprobación del secreto está desactivada si `GATEWAY_SECRET` queda vacía y los tokens de servicio son opcionales.
 - **Reservas:** clave de idempotencia para `PATCH /rutas/{id}/cupos`, responsable de reconciliar devoluciones fallidas y confirmación de que `cuposTotales - cuposDisponibles` representa exactamente los cupos comprometidos. El cierre bloquea cupos ya descontados, no reservas pendientes sin descuento.
 - **Pasajeros y reputación:** confirmar que `puntaje` e `insignia` son obligatorios, que los campos adicionales son opcionales y que el 404 significa perfil inexistente. Falta la integración real con el gateway.
 - **Semilla:** confirmar los ids `ruta-0001..ruta-0015` y `usr-01..usr-12` con B y C. La semilla reinicia fechas, cupos y estados de las rutas semilla; no debe ejecutarse con reservas activas.
